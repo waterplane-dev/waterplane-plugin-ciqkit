@@ -6,7 +6,7 @@
   "description": "A picture tile on the main phone view showing the Garmin Connect IQ simulator's screen (read through ciqkit sim peek, which never raises a window or starts anything), what it is running, what is queued, and buttons to pause or resume the simulator.",
   "summary": "Shows the Garmin simulator's watch screen on the phone, with pause and resume buttons.",
   "places": [
-    "Main view: the Garmin simulator tile with its picture, status lines and pause/resume buttons",
+    "Main view: a Garmin simulator tile with pause and resume",
     "Settings: the ciqkit program and an optional watch model"
   ],
   "settings": [
@@ -28,8 +28,23 @@
     }
   ],
   "actions": [
-    { "id": "pause15", "label": "Pause 15 min", "note": "Stops all simulator driving for 15 minutes so you can use the computer.", "scope": "global" },
-    { "id": "pauseIndef", "label": "Pause until I resume", "note": "Stops all simulator driving until you tap Resume.", "scope": "global" },
-    { "id": "resume", "label": "Resume", "note": "Lifts a pause.", "scope": "global" }
+    {
+      "id": "pause15",
+      "label": "Pause 15 min",
+      "note": "Stops all simulator driving for 15 minutes so you can use the computer.",
+      "scope": "global"
+    },
+    {
+      "id": "pauseIndef",
+      "label": "Pause until I resume",
+      "note": "Stops all simulator driving until you tap Resume.",
+      "scope": "global"
+    },
+    {
+      "id": "resume",
+      "label": "Resume",
+      "note": "Lifts a pause.",
+      "scope": "global"
+    }
   ]
 }
