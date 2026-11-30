@@ -99,8 +99,6 @@ export function tileLines({ peek, status, framed }) {
   }
   const hl = holdLine(peek?.hold ?? status?.hold);
   if (hl) out.push(hl);
-  if (framed && peek && (peek.stale || peek.source === "cache" || peek.source === "job") && Number.isFinite(Number(peek.age_s))) {
-    out.push({ text: `Picture from ${fmtDuration(peek.age_s)} ago`, tone: "dim" });
-  }
+  // No "picture from N s ago" line: the core shows the picture's age from `capturedAt` (`captured_at`).
   return out.slice(0, 6).map((l) => (l.tone ? l : { text: l.text }));
 }

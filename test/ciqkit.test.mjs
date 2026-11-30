@@ -44,7 +44,6 @@ test("a running job, a queue, a hold and a stale picture", () => {
     { text: "Running: watch-tests (Pulse) · 4 min" },
     { text: "2 queued" },
     { text: "Paused until 14:35", tone: "warn" },
-    { text: "Picture from 9 s ago", tone: "dim" },
   ]);
 });
 
