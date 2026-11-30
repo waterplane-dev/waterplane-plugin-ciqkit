@@ -1,6 +1,6 @@
 # Garmin simulator
 
-This puts a picture tile on waterplane's main phone view that shows what the Garmin Connect IQ simulator is displaying on the desktop, so you can watch a running test from the couch. Under the picture it says what is running and for how long, what is queued, and whether the simulator is paused. Tap the picture to enlarge it. It needs [ciqkit](https://github.com/) installed on the desktop. Looking never opens, moves or starts the simulator.
+This puts a picture tile on waterplane's main phone view that shows what the Garmin Connect IQ simulator is displaying on the desktop, so you can watch a running test from the couch. Under the picture it says what is running and for how long, what is queued, and whether the simulator is paused. Tap the picture to enlarge it. It needs ciqkit installed on the desktop. Looking never opens, moves or starts the simulator.
 
 ## Where to find it
 - **Main view** — the "Garmin simulator" tile. The refresh button updates it; the phone's own "update every 2 s" switch keeps it live while the tile is on screen. In the enlarged picture there are three buttons: **Pause 15 min**, **Pause until I resume** and **Resume**, for when you want the computer to yourself.
