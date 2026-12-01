@@ -19,7 +19,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quitAnswer, holdAnswer, runFailure, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
+import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quitAnswer, holdAnswer, runFailure, queueTrouble, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
 
 /**
  * Every button, in one place: the ciqkit argv it runs, its timeout, and how its answer reads. The
@@ -86,7 +86,7 @@ export function activate(api, opts = {}) {
         if (bytes.length) frame = { mime: "image/png", bytes, ...(capturedMs(peek?.captured_at) ? { capturedAt: capturedMs(peek.captured_at) } : {}) };
       } catch { /* falls through to the note */ }
     }
-    const lines = tileLines({ peek, status, framed: !!frame });
+    const lines = tileLines({ peek, status, queueNote: queueTrouble(sr), framed: !!frame });
     const users = jobUsers({ peek, status });
     const extra = users.length ? { users } : {};
     if (frame) return { lines, frame, ...extra };

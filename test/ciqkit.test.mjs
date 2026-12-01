@@ -274,7 +274,8 @@ test("pin: a read with a picture sets the found status and carries capturedAt on
     return { code: "TIMEOUT", stdout: "" };
   } });
   const r = await reg.tile.read();
-  assert.deepEqual(r, { lines: [], frame: { mime: "image/png", bytes: new Uint8Array([1]) } }, "status timed out: no queue line, no note");
+  assert.deepEqual(r, { lines: [{ text: "Queue unknown: ciqkit did not answer in time", tone: "dim" }], frame: { mime: "image/png", bytes: new Uint8Array([1]) } },
+    "status timed out: the queue line says so; no note");
   assert.deepEqual(s, { tone: "ok", text: "Working: ciqkit found." });
 });
 
@@ -427,4 +428,22 @@ test("the --watch refusal lasts exactly WATCH_RETRY_MS: not asked a millisecond 
   await reg.tile.read();
   assert.deepEqual(peeks, [true, false, false, true, false]);
   assert.equal(WATCH_RETRY_MS, 30 * 60_000);
+});
+
+test("a failed sim status says the queue is unknown, and why, instead of dropping the queue line", async () => {
+  const { api, reg } = fakeApi();
+  let status;
+  activate(api, { run: async (b, a) => a[1] === "peek"
+    ? { code: 1, stdout: JSON.stringify({ ok: false, code: "no_simulator" }) }
+    : status });
+  status = { code: 1, stdout: "", stderr: "Traceback ...\nOSError: socket refused\n" };
+  assert.deepEqual((await reg.tile.read()).lines, [{ text: "Queue unknown: ciqkit said: OSError: socket refused", tone: "dim" }]);
+  status = { code: 0, stdout: JSON.stringify({ ok: false, error: "broker restarting" }) };
+  assert.deepEqual((await reg.tile.read()).lines, [{ text: "Queue unknown: ciqkit said: broker restarting", tone: "dim" }], "ok:false on exit 0");
+  status = { code: 0, stdout: "not json" };
+  assert.deepEqual((await reg.tile.read()).lines, [{ text: "Queue unknown: ciqkit said: not json", tone: "dim" }]);
+  status = { code: "ERROR", stdout: "", stderr: "" };
+  assert.deepEqual((await reg.tile.read()).lines, [{ text: "Queue unknown", tone: "dim" }]);
+  status = { code: 0, stdout: JSON.stringify({ ok: true, running: false, jobs: [] }) };
+  assert.deepEqual((await reg.tile.read()).lines, [], "a good status: no such line (and no idle line without a picture, 9fbd6a2)");
 });

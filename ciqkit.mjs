@@ -213,11 +213,27 @@ export function holdLine(hold, now = Date.now()) {
 }
 
 /**
+ * The queue line for a `sim status --json` that did not answer, or null when it did (exit 0 and a
+ * JSON object without ok:false; with no broker ciqkit answers that too, as an idle queue). Says
+ * why, so a failure is not read as "nothing queued". A missing ciqkit never gets here (the tile's
+ * read answers that first).
+ */
+export function queueTrouble(run) {
+  const failed = runFailure(run, { timeout: "ciqkit did not answer in time" });
+  if (failed?.message) return `Queue unknown: ${failed.message.replace(/\.$/, "")}`;
+  const json = parseJsonLine(run?.stdout);
+  if (run?.code === 0 && json && json.ok !== false) return null;
+  const why = ciqkitSaid(run, json, 80);
+  return why ? `Queue unknown: ciqkit said: ${why}` : "Queue unknown";
+}
+
+/**
  * The status lines (at most 6). `peek` is the parsed peek answer or null,
  * `status` the parsed `sim status --json` or null (failed to run). `framed`: a picture was read
- * (false: the idle line is left out, the note says it). `now` in ms.
+ * (false: the idle line is left out, the note says it). `queueNote`: the line for a status that
+ * did not answer (`queueTrouble`). `now` in ms.
  */
-export function tileLines({ peek, status, framed = true, now = Date.now() }) {
+export function tileLines({ peek, status, queueNote = null, framed = true, now = Date.now() }) {
   const out = [];
   const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
   const candidates = runningJobs({ peek, status });
@@ -234,7 +250,7 @@ export function tileLines({ peek, status, framed = true, now = Date.now() }) {
       const queued = jobs.filter((j) => j?.state === "queued").length;
       out.push({ text: queued ? `${queued} queued` : "Nothing queued", tone: queued ? undefined : "dim" });
     }
-  }
+  } else if (queueNote) out.push({ text: queueNote, tone: "dim" });
   const hl = holdLine(peek?.hold ?? status?.hold, now);
   if (hl) out.push(hl);
   // No "picture from N s ago" line: the core shows the picture's age from `capturedAt` (`captured_at`).
