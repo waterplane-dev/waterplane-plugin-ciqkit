@@ -68,7 +68,9 @@ export function peekNote(peek, run, now = Date.now()) {
   if (code === "no_simulator") return crashNote(peek, now) ?? "The simulator is not running.";
   if (code === "no_frame") return "The simulator has no picture yet.";
   const reason = String(peek?.reason ?? peek?.error ?? "").trim();
-  if (/screen recording/i.test(reason)) return "ciqkit may not look at the screen: allow Screen Recording for it in macOS settings.";
+  // ciqkit 1c85337 starts its broker through ciqkit.app, which holds the grant, so this is left for a Mac
+  // without that app or with its grant switched off: both are fixed on the desktop, by the person.
+  if (peek?.screen_recording === false || /screen recording/i.test(reason)) return "ciqkit may not look at the screen: on the desktop, run `ciqkit mac-app install` and allow ciqkit.app Screen Recording.";
   return reason ? `No picture: ${reason.replace(/\.$/, "")}.` : "No picture from the simulator.";
 }
 

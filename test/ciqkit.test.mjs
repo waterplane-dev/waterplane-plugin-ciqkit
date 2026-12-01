@@ -51,6 +51,7 @@ test("notes for failed peeks", () => {
   assert.equal(peekNote({ code: "no_simulator" }, { code: 1 }), "The simulator is not running.");
   assert.match(peekNote(null, { code: "ENOENT" }), /ciqkit not found/);
   assert.equal(peekNote({ code: "x", reason: "weird" }, { code: 1 }), "No picture: weird.");
+  assert.match(peekNote({ code: "internal", error: "peek failed: x", screen_recording: false }, { code: 1 }), /ciqkit mac-app install/);
 });
 
 test("a not-running peek with a recent crash says it crashed, as an age", () => {

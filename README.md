@@ -11,7 +11,7 @@ This puts a picture tile on a repo's card on waterplane's Home screen that shows
 - **ciqkit program** — the ciqkit command. If waterplane runs as a service its search path is short, so if the tile says "ciqkit not found", put the full path here.
 - **Watch model** — optional; empty uses ciqkit's own default.
 
-On a Mac, the program that runs waterplane needs Screen Recording permission for the picture.
+On a Mac, the picture needs Screen Recording. With ciqkit.app installed (`ciqkit mac-app install`, then allow it in System Settings › Privacy & Security › Screen Recording) ciqkit holds that grant under its own name: when no ciqkit broker is running, the tile's look starts one through the app (ciqkit 1c85337), which leaves again after its idle time. Without the app, the program that runs waterplane needs the grant itself.
 
 ## For developers
 
