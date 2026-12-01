@@ -26,7 +26,12 @@ test("capturedMs reads epoch seconds", () => {
 });
 
 test("hold lines", () => {
-  assert.deepEqual(holdLine({ mode: "pause", until_local: "14:35" }), { text: "Paused until 14:35", tone: "warn" });
+  // Time left, not the desktop's clock time: the phone may be in another time zone (as for a crash's age).
+  const T = 1_800_000_000;
+  assert.deepEqual(holdLine({ mode: "pause", until: T + 12 * 60, until_local: "14:35" }, T * 1000), { text: "Paused, 12 min left", tone: "warn" });
+  assert.deepEqual(holdLine({ mode: "pause", until: T + 40 }, T * 1000), { text: "Paused, 40 s left", tone: "warn" });
+  assert.deepEqual(holdLine({ mode: "pause", until: T - 5 }, T * 1000), { text: "Paused, ending now", tone: "warn" }, "the broker lifts it at its next step");
+  assert.deepEqual(holdLine({ mode: "pause", until: "soon" }, T * 1000), { text: "Paused", tone: "warn" });
   assert.deepEqual(holdLine({ mode: "pause", until: null }), { text: "Paused until you resume", tone: "warn" });
   assert.deepEqual(holdLine({ mode: "stop" }), { text: "Stopped", tone: "warn" });
   assert.equal(holdLine(null), null);
@@ -45,11 +50,12 @@ test("a running job, a queue, a hold and a stale picture", () => {
   const status = { ok: true, running: true, jobs: [
     { state: "running", label: "watch-tests", app: "Pulse", running_s: 240 },
     { state: "queued" }, { state: "queued" }] };
-  const peek = { ok: true, stale: true, source: "cache", age_s: 9, hold: { mode: "pause", until_local: "14:35" } };
-  assert.deepEqual(tileLines({ peek, status, framed: true }), [
+  const now = 1_800_000_000_000;
+  const peek = { ok: true, stale: true, source: "cache", age_s: 9, hold: { mode: "pause", until: now / 1000 + 300, until_local: "14:35" } };
+  assert.deepEqual(tileLines({ peek, status, now }), [
     { text: "Running: watch-tests (Pulse) · 4 min" },
     { text: "2 queued" },
-    { text: "Paused until 14:35", tone: "warn" },
+    { text: "Paused, 5 min left", tone: "warn" },
   ]);
 });
 
@@ -174,8 +180,8 @@ test("quit answers: closed, none running, cancelled jobs, a hold kept", () => {
     { ok: true, message: "Closed the simulator." });
   assert.deepEqual(quitAnswer({ code: 0, stdout: out({ ok: true, was_running: false, still_running: false, cancelled: [], hold: null, via: "direct" }) }),
     { ok: true, message: "The simulator was not running, so there was nothing to close." });
-  assert.deepEqual(quitAnswer({ code: 0, stdout: out({ ok: true, was_running: true, cancelled: ["a", "b"], hold: { mode: "pause", until_local: "14:35" } }) }, { force: true }),
-    { ok: true, message: "Closed the simulator. Cancelled 2 jobs. Paused until 14:35." });
+  assert.deepEqual(quitAnswer({ code: 0, stdout: out({ ok: true, was_running: true, cancelled: ["a", "b"], hold: { mode: "pause", until: 1_800_000_600, until_local: "14:35" } }) }, { force: true, now: 1_800_000_000_000 }),
+    { ok: true, message: "Closed the simulator. Cancelled 2 jobs. Paused, 10 min left." });
 });
 
 test("quit answers: a refusal names the running job and points at Force close", () => {

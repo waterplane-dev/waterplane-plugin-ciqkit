@@ -154,7 +154,7 @@ export function jobUsers({ peek, status }) {
  * stderr}: exit 0 closed or none was running, 75 refused (`in_use`), 1 failed,
  * 2 usage (a ciqkit from before `sim quit`). A refusal names the running job.
  */
-export function quitAnswer(run, { force = false } = {}) {
+export function quitAnswer(run, { force = false, now = Date.now() } = {}) {
   const failed = runFailure(run, { timeout: `ciqkit did not answer within ${QUIT_TIMEOUT_MS / 1000} s; the simulator may still close. Refresh the tile to see.` });
   if (failed?.message) return { ok: false, message: failed.message };
   if (run?.code === 2) return { ok: false, message: "This ciqkit cannot close the simulator (it has no sim quit): update ciqkit." };
@@ -164,7 +164,7 @@ export function quitAnswer(run, { force = false } = {}) {
     const out = ["Closed the simulator."];
     const n = Array.isArray(r.cancelled) ? r.cancelled.length : 0;
     if (n) out.push(`Cancelled ${n === 1 ? "1 job" : `${n} jobs`}.`);
-    const hl = holdLine(r.hold);
+    const hl = holdLine(r.hold, now);
     if (hl) out.push(`${hl.text}.`);
     return { ok: true, message: out.join(" ") };
   }
@@ -198,16 +198,18 @@ export function holdAnswer(run, done) {
   return { ok: false, message: why ? `ciqkit said: ${why}` : "ciqkit could not do that." };
 }
 
-/** The hold line, or null. */
-export function holdLine(hold) {
+/**
+ * The hold line, or null. A timed pause says the time LEFT (`until`, epoch s, against `now` in ms),
+ * never the desktop's clock time (`until_local`): the phone may be in another time zone, the same
+ * reason a crash is shown as an age. Past `until` the broker lifts it at its next step: "ending now".
+ */
+export function holdLine(hold, now = Date.now()) {
   if (!hold || typeof hold !== "object") return null;
   if (hold.mode === "stop") return { text: "Stopped", tone: "warn" };
-  if (hold.until_local) return { text: `Paused until ${hold.until_local}`, tone: "warn" };
   if (hold.until == null) return { text: "Paused until you resume", tone: "warn" };
-  const d = new Date(Number(hold.until) * 1000);
-  if (Number.isNaN(d.getTime())) return { text: "Paused", tone: "warn" };
-  const hh = String(d.getHours()).padStart(2, "0"), mm = String(d.getMinutes()).padStart(2, "0");
-  return { text: `Paused until ${hh}:${mm}`, tone: "warn" };
+  const left = Number(hold.until) - now / 1000;
+  if (!Number.isFinite(left)) return { text: "Paused", tone: "warn" };
+  return { text: left > 0 ? `Paused, ${fmtDuration(left)} left` : "Paused, ending now", tone: "warn" };
 }
 
 /**
@@ -233,7 +235,7 @@ export function tileLines({ peek, status, framed = true, now = Date.now() }) {
       out.push({ text: queued ? `${queued} queued` : "Nothing queued", tone: queued ? undefined : "dim" });
     }
   }
-  const hl = holdLine(peek?.hold ?? status?.hold);
+  const hl = holdLine(peek?.hold ?? status?.hold, now);
   if (hl) out.push(hl);
   // No "picture from N s ago" line: the core shows the picture's age from `capturedAt` (`captured_at`).
   return out.slice(0, 6).map((l) => (l.tone ? l : { text: l.text }));

@@ -44,7 +44,8 @@ test("the hold buttons' real answers read as done; a refused hold quotes ciqkit"
 
 test("real holds as tile lines", () => {
   const timed = holdOf(runs.holdStatusTimed);
-  assert.deepEqual(holdLine(timed), { text: `Paused until ${timed.until_local}`, tone: "warn" });
+  assert.deepEqual(holdLine(timed, timed.since * 1000), { text: "Paused, 15 min left", tone: "warn" });
+  assert.deepEqual(tileLines({ peek: { hold: timed }, status: null, now: (timed.until - 90) * 1000 }), [{ text: "Paused, 2 min left", tone: "warn" }]);
   assert.deepEqual(holdLine(holdOf(runs.pauseIndef)), { text: "Paused until you resume", tone: "warn" });
   assert.deepEqual(holdLine(holdOf(runs.holdStop)), { text: "Stopped", tone: "warn" });
   assert.equal(holdLine(parseJsonLine(runs.resume.stdout).hold), null);
