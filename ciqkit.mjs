@@ -61,15 +61,28 @@ export function capturedMs(v) {
 }
 
 /** The sentence for a failed peek. */
-export function peekNote(peek, run) {
+export function peekNote(peek, run, now = Date.now()) {
   if (run?.code === "ENOENT") return NOT_FOUND;
   if (run?.code === "TIMEOUT") return "The simulator did not answer in time.";
   const code = peek?.code;
-  if (code === "no_simulator") return "The simulator is not running.";
+  if (code === "no_simulator") return crashNote(peek, now) ?? "The simulator is not running.";
   if (code === "no_frame") return "The simulator has no picture yet.";
   const reason = String(peek?.reason ?? peek?.error ?? "").trim();
   if (/screen recording/i.test(reason)) return "ciqkit may not look at the screen: allow Screen Recording for it in macOS settings.";
   return reason ? `No picture: ${reason.replace(/\.$/, "")}.` : "No picture from the simulator.";
+}
+
+/**
+ * "The simulator crashed 2 min ago …": ciqkit 45789ab adds `crashed_at` (epoch s) to a not-running
+ * peek when macOS filed a simulator crash report in the last 15 minutes. An age, not a clock time:
+ * the phone may sit in another time zone than the desktop. Null without the field (an older ciqkit).
+ */
+function crashNote(peek, now) {
+  const at = Number(peek?.crashed_at);
+  if (!Number.isFinite(at) || at <= 0) return null;
+  const min = Math.floor(Math.max(0, now / 1000 - at) / 60);
+  const ago = min < 1 ? "under a minute ago" : `${min} min ago`;
+  return `The simulator crashed ${ago} and is not running.`;
 }
 
 /** "watch-tests (Pulse)": a job's label and app, as the tile and the close answer name it. */

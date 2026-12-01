@@ -53,6 +53,14 @@ test("notes for failed peeks", () => {
   assert.equal(peekNote({ code: "x", reason: "weird" }, { code: 1 }), "No picture: weird.");
 });
 
+test("a not-running peek with a recent crash says it crashed, as an age", () => {
+  const at = 1796132098;
+  const crashed = { code: "no_simulator", reason: "the simulator is not running", crashed_at: at };
+  assert.equal(peekNote(crashed, { code: 1 }, (at + 20) * 1000), "The simulator crashed under a minute ago and is not running.");
+  assert.equal(peekNote(crashed, { code: 1 }, (at + 185) * 1000), "The simulator crashed 3 min ago and is not running.");
+  assert.equal(peekNote({ ...crashed, crashed_at: "x" }, { code: 1 }), "The simulator is not running.");
+});
+
 function fakeApi(settings = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ciq-"));
   const s = { tone: null, text: "" };
