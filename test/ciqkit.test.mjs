@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure } from "../ciqkit.mjs";
-import { activate, ACTIONS } from "../host.mjs";
+import { activate, ACTIONS, WATCH_RETRY_MS } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
 
@@ -401,4 +401,24 @@ test("fix: a ciqkit upgraded in place (same path) gets asked for --watch again a
   t += 21 * 60_000;
   await reg.tile.read();
   assert.deepEqual(peeks, [true, false, false, true], "plain for a while, then --watch again");
+});
+
+test("the --watch refusal lasts exactly WATCH_RETRY_MS: not asked a millisecond before, asked at it", async () => {
+  const { api, reg, dir } = fakeApi({ ciqkit: "/venv/bin/ciqkit" });
+  let t = 5_000_000;
+  const peeks = [];
+  activate(api, { now: () => t, run: async (bin, args) => {
+    if (args[1] !== "peek") return { code: 0, stdout: JSON.stringify({ ok: true, running: false, jobs: [] }) };
+    peeks.push(args.includes("--watch"));
+    if (args.includes("--watch")) return { code: 2, stdout: "", stderr: "error: unrecognized arguments: --watch" };
+    writeFileSync(join(dir, "frame.png"), Buffer.from([1]));
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  } });
+  await reg.tile.read();
+  t += WATCH_RETRY_MS - 1;
+  await reg.tile.read();
+  t += 1;
+  await reg.tile.read();
+  assert.deepEqual(peeks, [true, false, false, true, false]);
+  assert.equal(WATCH_RETRY_MS, 30 * 60_000);
 });
