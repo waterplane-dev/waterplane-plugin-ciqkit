@@ -209,7 +209,8 @@ export function holdLine(hold, now = Date.now()) {
   if (hold.until == null) return { text: "Paused until you resume", tone: "warn" };
   const left = Number(hold.until) - now / 1000;
   if (!Number.isFinite(left)) return { text: "Paused", tone: "warn" };
-  return { text: left > 0 ? `Paused, ${fmtDuration(left)} left` : "Paused, ending now", tone: "warn" };
+  // Rounded as fmtDuration shows it, so under half a second is "ending now", not "0 s left".
+  return { text: Math.round(left) > 0 ? `Paused, ${fmtDuration(left)} left` : "Paused, ending now", tone: "warn" };
 }
 
 /**

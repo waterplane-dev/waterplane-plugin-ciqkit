@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure } from "../ciqkit.mjs";
+import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble } from "../ciqkit.mjs";
 import { activate, ACTIONS, WATCH_RETRY_MS } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
@@ -446,4 +446,18 @@ test("a failed sim status says the queue is unknown, and why, instead of droppin
   assert.deepEqual((await reg.tile.read()).lines, [{ text: "Queue unknown", tone: "dim" }]);
   status = { code: 0, stdout: JSON.stringify({ ok: true, running: false, jobs: [] }) };
   assert.deepEqual((await reg.tile.read()).lines, [], "a good status: no such line (and no idle line without a picture, 9fbd6a2)");
+});
+
+test("fix: under half a second left is \"ending now\", never \"0 s left\"; the boundaries", () => {
+  const T = 1_800_000_000;
+  assert.equal(holdLine({ mode: "pause", until: T + 0.4 }, T * 1000).text, "Paused, ending now");
+  assert.equal(holdLine({ mode: "pause", until: T }, T * 1000).text, "Paused, ending now", "at until");
+  assert.equal(holdLine({ mode: "pause", until: T + 0.6 }, T * 1000).text, "Paused, 1 s left");
+  assert.equal(holdLine({ mode: "pause", until: T + 59.4 }, T * 1000).text, "Paused, 59 s left");
+  assert.equal(holdLine({ mode: "pause", until: T + 59.6 }, T * 1000).text, "Paused, 1 min left");
+});
+
+test("a status that exits non-zero is unknown even when it printed an ok:true line", () => {
+  assert.equal(queueTrouble({ code: 1, stdout: "{\"ok\":true,\"jobs\":[]}\n", stderr: "error: lost the broker\n" }), "Queue unknown: ciqkit said: error: lost the broker");
+  assert.equal(queueTrouble({ code: 0, stdout: "{\"ok\":true,\"jobs\":[]}\n" }), null);
 });
