@@ -207,3 +207,61 @@ test("close buttons run sim quit (and --force) with the long timeout, through th
   assert.deepEqual(QUIT_ARGV, { close: ["sim", "quit"], forceClose: ["sim", "quit", "--force"] });
   assert.ok(QUIT_TIMEOUT_MS < 90_000, "answers before the core's 90 s action budget");
 });
+
+// ── Pins: what the code does now, so the design rounds can move it without drifting. ──
+
+test("pin: the running job named on the tile comes from status, else from peek; status.current (a job id) names nothing", () => {
+  const now = Date.now();
+  assert.deepEqual(tileLines({ peek: { running_job: { label: "from-peek" } }, status: { ok: true, jobs: [{ state: "running", label: "from-status", running_s: 60 }] } })[0],
+    { text: "Running: from-status · 1 min" }, "status wins");
+  assert.deepEqual(tileLines({ peek: { running_job: { label: "from-peek", app: "Pulse" } }, status: { ok: true, jobs: [{ state: "running" }] } })[0],
+    { text: "Running: from-peek (Pulse)" }, "a running job without a label falls back to peek's");
+  assert.deepEqual(tileLines({ peek: null, status: { ok: true, running: true, jobs: [], current: "j5" } }),
+    [{ text: "Nothing queued", tone: "dim" }], "current is the last job's id, not a job");
+  assert.deepEqual(tileLines({ peek: null, status: { ok: true, jobs: [{ state: "running", label: "t", started: now / 1000 - 125 }] } })[0],
+    { text: "Running: t · 2 min" }, "started (epoch s) gives the running time");
+  assert.deepEqual(tileLines({ peek: { running_job: { label: "p" } }, status: null }), [{ text: "Running: p" }], "status failed: peek alone, no queue line");
+});
+
+test("pin: a hold button's failure quotes ciqkit's last stderr line, then stdout's", async () => {
+  const { api, reg } = fakeApi();
+  const answers = [
+    { code: 2, stdout: "", stderr: "usage: ...\nerror: give exactly one of DURATION\n" },
+    { code: 1, stdout: "boom\n", stderr: "" },
+    { code: 1, stdout: "", stderr: "" },
+  ];
+  activate(api, { run: async () => answers.shift() });
+  assert.deepEqual(await reg.action({ action: "pause15" }), { ok: false, message: "ciqkit said: error: give exactly one of DURATION" });
+  assert.deepEqual(await reg.action({ action: "pauseIndef" }), { ok: false, message: "ciqkit said: boom" });
+  assert.deepEqual(await reg.action({ action: "resume" }), { ok: false, message: "ciqkit could not do that." });
+});
+
+test("pin: hold argv and the words of a done hold", async () => {
+  assert.deepEqual(HOLD_ARGV, {
+    pause15: ["hold", "15m", "--reason", "paused from the phone"],
+    pauseIndef: ["hold", "--indefinite", "--reason", "paused from the phone"],
+    resume: ["resume"],
+  });
+  const { api, reg } = fakeApi();
+  const seen = [];
+  activate(api, { run: async (b, a, o) => { seen.push([b, o]); return { code: 0, stdout: "{\"ok\":true}", stderr: "" }; } });
+  assert.deepEqual(await reg.action({ action: "pauseIndef" }), { ok: true, message: "Paused until you resume." });
+  assert.deepEqual(seen, [["ciqkit", undefined]], "the default program, the read timeout");
+});
+
+test("pin: peek notes for a timeout and a run that never started", () => {
+  assert.equal(peekNote(null, { code: "TIMEOUT" }), "The simulator did not answer in time.");
+  assert.equal(peekNote(null, { code: "ERROR" }), "No picture from the simulator.");
+  assert.equal(peekNote({ code: "no_frame" }, { code: 1 }), "The simulator has no picture yet.");
+});
+
+test("pin: a read with a picture sets the found status and carries capturedAt only when known", async () => {
+  const { api, reg, dir, s } = fakeApi();
+  activate(api, { run: async (b, a) => {
+    if (a[1] === "peek") { writeFileSync(join(dir, "frame.png"), Buffer.from([1])); return { code: 0, stdout: "{\"ok\":true}" }; }
+    return { code: "TIMEOUT", stdout: "" };
+  } });
+  const r = await reg.tile.read();
+  assert.deepEqual(r, { lines: [], frame: { mime: "image/png", bytes: new Uint8Array([1]) } }, "status timed out: no queue line, no note");
+  assert.deepEqual(s, { tone: "ok", text: "Working: ciqkit found." });
+});
