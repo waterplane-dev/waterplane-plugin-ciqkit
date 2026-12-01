@@ -1,0 +1,112 @@
+{
+  "recordedWith": "ciqkit 0.1.0",
+  "runs": {
+    "statusIdle": {
+      "argv": [
+        "sim",
+        "status",
+        "--json"
+      ],
+      "code": 0,
+      "stdout": "{\"ok\":true,\"running\":false,\"jobs\":[]}\n",
+      "stderr": ""
+    },
+    "pause15": {
+      "argv": [
+        "hold",
+        "15m",
+        "--reason",
+        "paused from the phone"
+      ],
+      "code": 0,
+      "stdout": "{\"hold\":{\"mode\":\"pause\",\"reason\":\"paused from the phone\",\"resume_in_s\":899.9995419979095,\"since\":1796157416.9562728,\"until\":1796158316.9562728,\"until_local\":\"21:51\",\"version\":1,\"who\":\"<who>\"},\"ok\":true}\n",
+      "stderr": "simulator paused by the user until 21:51 (15 min left) (paused from the phone)\n"
+    },
+    "holdStatusTimed": {
+      "argv": [
+        "hold",
+        "status"
+      ],
+      "code": 0,
+      "stdout": "{\"hold\":{\"mode\":\"pause\",\"reason\":\"paused from the phone\",\"resume_in_s\":899.9625947475433,\"since\":1796157416.9562728,\"until\":1796158316.9562728,\"until_local\":\"21:51\",\"version\":1,\"who\":\"<who>\"},\"ok\":true}\n",
+      "stderr": "simulator paused by the user until 21:51 (15 min left) (paused from the phone)\n"
+    },
+    "pauseIndef": {
+      "argv": [
+        "hold",
+        "--indefinite",
+        "--reason",
+        "paused from the phone"
+      ],
+      "code": 0,
+      "stdout": "{\"hold\":{\"mode\":\"pause\",\"reason\":\"paused from the phone\",\"resume_in_s\":null,\"since\":1796157417.031947,\"until\":null,\"until_local\":null,\"version\":1,\"who\":\"<who>\"},\"ok\":true}\n",
+      "stderr": "simulator paused by the user until they resume (paused from the phone)\n"
+    },
+    "resume": {
+      "argv": [
+        "resume"
+      ],
+      "code": 0,
+      "stdout": "{\"hold\":null,\"ok\":true,\"was_held\":true}\n",
+      "stderr": "hold lifted\n"
+    },
+    "resumeNotHeld": {
+      "argv": [
+        "resume"
+      ],
+      "code": 0,
+      "stdout": "{\"hold\":null,\"ok\":true,\"was_held\":false}\n",
+      "stderr": "simulator was not held\n"
+    },
+    "holdStop": {
+      "argv": [
+        "hold",
+        "--stop"
+      ],
+      "code": 0,
+      "stdout": "{\"hold\":{\"mode\":\"stop\",\"reason\":\"\",\"resume_in_s\":null,\"since\":1796157417.145608,\"until\":null,\"until_local\":null,\"version\":1,\"who\":\"<who>\"},\"ok\":true}\n",
+      "stderr": "simulator stopped by the user\n"
+    },
+    "holdUsage": {
+      "argv": [
+        "hold",
+        "15x"
+      ],
+      "code": 2,
+      "stdout": "",
+      "stderr": "error: bad duration '15x' (try 90s, 10m, 1h30m)\n"
+    }
+  },
+  "flags": {
+    "sim peek": [
+      "--device",
+      "--help",
+      "--out",
+      "--watch"
+    ],
+    "sim status": [
+      "--help",
+      "--json"
+    ],
+    "sim quit": [
+      "--force",
+      "--help"
+    ],
+    "hold": [
+      "--extend",
+      "--help",
+      "--indefinite",
+      "--reason",
+      "--stop",
+      "--until"
+    ],
+    "resume": [
+      "--extend",
+      "--help",
+      "--indefinite",
+      "--reason",
+      "--stop",
+      "--until"
+    ]
+  }
+}
