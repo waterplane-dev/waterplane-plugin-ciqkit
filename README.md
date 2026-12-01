@@ -25,4 +25,4 @@ On a Mac, the picture needs Screen Recording. With ciqkit.app installed (`ciqkit
 - The manifest keeps `apiVersion` 2.13 on purpose: a host refuses a plugin that declares a newer minor than its own, and everything newer here is optional. A 2.13 or 2.14 host ignores `users` and `confirm` (no session is named, and the close buttons run on one tap); a 2.15 host draws both.
 - ciqkit does not know about this plugin; the plugin depends only on ciqkit's command line.
 
-Install: add this directory to `~/.config/waterplane/plugin-paths.json`, then `npm run restart` in usmc. Test: `npm test`.
+Install: add this directory to `~/.config/waterplane/plugin-paths.json`, then `npm run restart` in usmc. Test: `npm test`. The contract tests import waterplane's plugin contract from `../usmc/packages/shared/dist/plugin.js` (or `WATERPLANE_PLUGIN_CONTRACT`); a missing contract fails the run, and `WATERPLANE_PLUGIN_CONTRACT=skip` skips those tests on purpose.

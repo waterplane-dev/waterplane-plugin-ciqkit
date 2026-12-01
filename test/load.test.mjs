@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadContract } from "./contract.mjs";
 
 const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
-const CONTRACT = "/Users/johannes/dev/usmc/packages/shared/dist/plugin.js";
 const manifest = JSON.parse(readFileSync(join(REPO, "waterplane-plugin.json"), "utf8"));
 
 test("waterplane-plugin.json validates against the real plugin contract", async (t) => {
   let mod;
-  try { mod = await import(pathToFileURL(CONTRACT).href); } catch (err) { t.skip(`usmc's built shared package is not available: ${err.message}`); return; }
+  mod = await loadContract();
+  if (!mod) { t.skip("WATERPLANE_PLUGIN_CONTRACT=skip"); return; }
   assert.deepEqual(mod.manifestProblems(manifest), []);
   assert.equal(mod.pluginApiProblem(manifest.apiVersion), null);
 });
@@ -55,8 +56,15 @@ test("activate() registers a tile with the five actions, an action handler, and 
 
 test("a tile read answers inside the host's budget for it (PLUGIN_TILE_TIMEOUT_MS), so the words are ours", async (t) => {
   let mod;
-  try { mod = await import(pathToFileURL(CONTRACT).href); } catch (err) { t.skip(`usmc's built shared package is not available: ${err.message}`); return; }
+  mod = await loadContract();
+  if (!mod) { t.skip("WATERPLANE_PLUGIN_CONTRACT=skip"); return; }
   const { TIMEOUT_MS } = await import(pathToFileURL(join(REPO, "ciqkit.mjs")).href);
   // read() runs peek and status side by side; a peek refused for --watch is re-run plain, but that refusal is a usage error, answered at once.
   assert.ok(TIMEOUT_MS < mod.PLUGIN_TILE_TIMEOUT_MS, `${TIMEOUT_MS} ms per ciqkit call vs the host's ${mod.PLUGIN_TILE_TIMEOUT_MS} ms`);
+});
+
+test("a missing contract fails the run instead of skipping; skipping is said on purpose", async () => {
+  await assert.rejects(loadContract({ env: { WATERPLANE_PLUGIN_CONTRACT: "/nonexistent/plugin.js" } }), /not at \/nonexistent\/plugin\.js/);
+  await assert.rejects(loadContract({ env: {}, repo: "/nonexistent/repo" }), /not at \/nonexistent\/usmc\/packages\/shared\/dist\/plugin\.js/);
+  assert.equal(await loadContract({ env: { WATERPLANE_PLUGIN_CONTRACT: "skip" } }), null);
 });
