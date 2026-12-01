@@ -4,7 +4,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND } from "../ciqkit.mjs";
-import { activate, HOLD_ARGV, QUIT_ARGV } from "../host.mjs";
+import { activate, ACTIONS } from "../host.mjs";
+
+const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
 
 test("durations are compact", () => {
   assert.equal(fmtDuration(9), "9 s");
@@ -129,7 +131,7 @@ test("actions run the right argv and answer in words", async () => {
   activate(api, { run: async (b, a) => { seen.push(a); return { code: 0, stdout: "", stderr: "" }; } });
   assert.deepEqual(await reg.action({ action: "pause15" }), { ok: true, message: "Paused for 15 minutes." });
   assert.deepEqual(await reg.action({ action: "resume" }), { ok: true, message: "Resumed." });
-  assert.deepEqual(seen, [HOLD_ARGV.pause15, HOLD_ARGV.resume]);
+  assert.deepEqual(seen, [ACTIONS.pause15.argv, ACTIONS.resume.argv]);
   assert.equal((await reg.action({ action: "nope" })).ok, false);
 });
 
@@ -203,8 +205,8 @@ test("close buttons run sim quit (and --force) with the long timeout, through th
   activate(api, { run: async (b, a, o) => { seen.push([b, a, o]); return { code: 0, stdout: out({ ok: true, was_running: true, cancelled: a.includes("--force") ? ["j2"] : [], hold: null }) }; } });
   assert.deepEqual(await reg.action({ action: "close" }), { ok: true, message: "Closed the simulator." });
   assert.deepEqual(await reg.action({ action: "forceClose" }), { ok: true, message: "Closed the simulator. Cancelled 1 job." });
-  assert.deepEqual(seen, [["/x/ciqkit", QUIT_ARGV.close, { timeoutMs: QUIT_TIMEOUT_MS }], ["/x/ciqkit", QUIT_ARGV.forceClose, { timeoutMs: QUIT_TIMEOUT_MS }]]);
-  assert.deepEqual(QUIT_ARGV, { close: ["sim", "quit"], forceClose: ["sim", "quit", "--force"] });
+  assert.deepEqual(seen, [["/x/ciqkit", ACTIONS.close.argv, { timeoutMs: QUIT_TIMEOUT_MS }], ["/x/ciqkit", ACTIONS.forceClose.argv, { timeoutMs: QUIT_TIMEOUT_MS }]]);
+  assert.deepEqual(argvOf("close", "forceClose"), { close: ["sim", "quit"], forceClose: ["sim", "quit", "--force"] });
   assert.ok(QUIT_TIMEOUT_MS < 90_000, "answers before the core's 90 s action budget");
 });
 
@@ -237,7 +239,7 @@ test("pin: a hold button's failure quotes ciqkit's last stderr line, then stdout
 });
 
 test("pin: hold argv and the words of a done hold", async () => {
-  assert.deepEqual(HOLD_ARGV, {
+  assert.deepEqual(argvOf("pause15", "pauseIndef", "resume"), {
     pause15: ["hold", "15m", "--reason", "paused from the phone"],
     pauseIndef: ["hold", "--indefinite", "--reason", "paused from the phone"],
     resume: ["resume"],

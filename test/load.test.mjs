@@ -32,6 +32,11 @@ test("the manifest declares five global actions, the two closes with a two-tap c
   assert.equal(manifest.answers, undefined);
 });
 
+test("the manifest's actions and the host's ACTIONS table name the same buttons, in the same order", async () => {
+  const { ACTIONS } = await import(pathToFileURL(join(REPO, "host.mjs")).href);
+  assert.deepEqual(manifest.actions.map((a) => a.id), Object.keys(ACTIONS));
+});
+
 test("activate() registers a tile with the five actions, an action handler, and nothing an agent can call", async () => {
   const { activate } = await import(pathToFileURL(join(REPO, "host.mjs")).href);
   const calls = { tile: [], on: [], other: [] };

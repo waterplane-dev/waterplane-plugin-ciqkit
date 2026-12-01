@@ -34,6 +34,29 @@ export function makeRun({ timeoutMs = TIMEOUT_MS } = {}) {
   });
 }
 
+/**
+ * The one rule for a ciqkit run that never reached an exit, shared by the tile, the buttons and the
+ * status line. Null when it exited: each command then reads its own exit code and answer. Otherwise
+ * `found` (false only when there is no program to run) and the sentence: not found and not runnable
+ * read the same everywhere; a timeout's consequence is the command's own (`words.timeout`); ERROR
+ * (it started but ended without a status) has no sentence of its own: the command reads what it printed.
+ */
+export function runFailure(run, words = {}) {
+  switch (run?.code) {
+    case "ENOENT": return { found: false, message: NOT_FOUND };
+    case "EACCES": return { found: false, message: NOT_RUNNABLE };
+    case "TIMEOUT": return { found: true, message: words.timeout ?? "ciqkit did not answer in time." };
+    case "ERROR": return { found: true, message: null };
+    default: return null;
+  }
+}
+
+/** ciqkit's own last word on a failure: its JSON `error`, else the last line it printed, cut to `max`. */
+export function ciqkitSaid(run, json, max) {
+  const why = String(json?.error ?? "").trim() || String(run?.stderr || run?.stdout || "").trim().split("\n").pop();
+  return why ? why.slice(0, max) : "";
+}
+
 /** The last line of stdout that parses as a JSON object, or null. */
 export function parseJsonLine(text) {
   const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
@@ -64,9 +87,8 @@ export function capturedMs(v) {
 
 /** The sentence for a failed peek. */
 export function peekNote(peek, run, now = Date.now()) {
-  if (run?.code === "ENOENT") return NOT_FOUND;
-  if (run?.code === "EACCES") return NOT_RUNNABLE;
-  if (run?.code === "TIMEOUT") return "The simulator did not answer in time.";
+  const failed = runFailure(run, { timeout: "The simulator did not answer in time." });
+  if (failed?.message) return failed.message;
   const code = peek?.code;
   if (code === "no_simulator") return crashNote(peek, now) ?? "The simulator is not running.";
   if (code === "no_frame") return "The simulator has no picture yet.";
@@ -115,9 +137,8 @@ export function jobUsers({ peek, status }) {
  * 2 usage (a ciqkit from before `sim quit`). A refusal names the running job.
  */
 export function quitAnswer(run, { force = false } = {}) {
-  if (run?.code === "ENOENT") return { ok: false, message: NOT_FOUND };
-  if (run?.code === "EACCES") return { ok: false, message: NOT_RUNNABLE };
-  if (run?.code === "TIMEOUT") return { ok: false, message: `ciqkit did not answer within ${QUIT_TIMEOUT_MS / 1000} s; the simulator may still close. Refresh the tile to see.` };
+  const failed = runFailure(run, { timeout: `ciqkit did not answer within ${QUIT_TIMEOUT_MS / 1000} s; the simulator may still close. Refresh the tile to see.` });
+  if (failed?.message) return { ok: false, message: failed.message };
   if (run?.code === 2) return { ok: false, message: "This ciqkit cannot close the simulator (it has no sim quit): update ciqkit." };
   const r = parseJsonLine(run?.stdout);
   if (run?.code === 0 && r && r.ok !== false) {
@@ -143,8 +164,20 @@ export function quitAnswer(run, { force = false } = {}) {
     return { ok: false, message: `Not closed: ${who}. Tap Force close to ${rj || waiting ? "cancel the jobs and close it" : "close it anyway"}.` };
   }
   if (r?.still_running) return { ok: false, message: "The simulator is still running after ciqkit tried to close it." };
-  const why = String(r?.error ?? "").trim() || String(run?.stderr || run?.stdout || "").trim().split("\n").pop();
-  return { ok: false, message: why ? `Not closed: ciqkit said: ${why.slice(0, 160)}` : "Not closed: ciqkit could not close the simulator." };
+  const why = ciqkitSaid(run, r, 160);
+  return { ok: false, message: why ? `Not closed: ciqkit said: ${why}` : "Not closed: ciqkit could not close the simulator." };
+}
+
+/**
+ * The words for a hold button (`ciqkit hold …`, `ciqkit resume`): `done` on exit 0. A timeout may
+ * still have applied the hold, so it says to look. Any other failure quotes ciqkit's last line.
+ */
+export function holdAnswer(run, done) {
+  const failed = runFailure(run, { timeout: "ciqkit did not answer in time; refresh the tile to see whether it took." });
+  if (failed?.message) return { ok: false, message: failed.message };
+  if (run?.code === 0) return { ok: true, message: done };
+  const why = ciqkitSaid(run, null, 120);
+  return { ok: false, message: why ? `ciqkit said: ${why}` : "ciqkit could not do that." };
 }
 
 /** The hold line, or null. */

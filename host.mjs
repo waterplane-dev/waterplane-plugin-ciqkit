@@ -19,23 +19,20 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quitAnswer, NOT_FOUND, NOT_RUNNABLE, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
+import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quitAnswer, holdAnswer, runFailure, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
 
-/** Hold buttons → ciqkit argv (verified against `ciqkit hold --help`, `ciqkit resume --help`). */
-export const HOLD_ARGV = {
-  pause15: ["hold", "15m", "--reason", "paused from the phone"],
-  pauseIndef: ["hold", "--indefinite", "--reason", "paused from the phone"],
-  resume: ["resume"],
-};
-/** Close buttons → ciqkit argv (`ciqkit sim quit [--force]`, ciqkit 945c27f). It never starts a broker or the simulator. */
-export const QUIT_ARGV = {
-  close: ["sim", "quit"],
-  forceClose: ["sim", "quit", "--force"],
-};
-const HOLD_DONE = {
-  pause15: "Paused for 15 minutes.",
-  pauseIndef: "Paused until you resume.",
-  resume: "Resumed.",
+/**
+ * Every button, in one place: the ciqkit argv it runs, its timeout, and how its answer reads. The
+ * tile's actions are these keys, and the manifest's `actions` must name the same (load.test.mjs).
+ * Holds: verified against `ciqkit hold --help`, `ciqkit resume --help`. Closes: `ciqkit sim quit
+ * [--force]` (ciqkit 945c27f), which never starts a broker or the simulator.
+ */
+export const ACTIONS = {
+  pause15: { argv: ["hold", "15m", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused for 15 minutes.") },
+  pauseIndef: { argv: ["hold", "--indefinite", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused until you resume.") },
+  resume: { argv: ["resume"], answer: (r) => holdAnswer(r, "Resumed.") },
+  close: { argv: ["sim", "quit"], timeoutMs: QUIT_TIMEOUT_MS, answer: (r) => quitAnswer(r) },
+  forceClose: { argv: ["sim", "quit", "--force"], timeoutMs: QUIT_TIMEOUT_MS, answer: (r) => quitAnswer(r, { force: true }) },
 };
 
 /** @param {HostPluginApi} api @param {{run?: Function}} [opts] */
@@ -44,9 +41,13 @@ export function activate(api, opts = {}) {
   const bin = () => String(api.settings().ciqkit ?? "").trim() || "ciqkit";
   const frameFile = join(api.dataDir, "frame.png");
 
-  const setFound = (ok, text = NOT_FOUND) => api.setStatus(ok
-    ? { tone: "ok", text: "Working: ciqkit found." }
-    : { tone: "bad", text });
+  // The status line's one owner: every run, a read's or a tap's, says whether ciqkit was there to run.
+  async function call(b, argv, runOpts) {
+    const r = await (runOpts ? run(b, argv, runOpts) : run(b, argv));
+    const failed = runFailure(r);
+    api.setStatus(failed && !failed.found ? { tone: "bad", text: failed.message } : { tone: "ok", text: "Working: ciqkit found." });
+    return r;
+  }
 
   // `--watch` (ciqkit b3d4e37): the whole watch head, bezel and buttons, not only its display. A ciqkit
   // from before it refuses the flag as a usage error (exit 2): then the plain peek, and that ciqkit path
@@ -58,26 +59,19 @@ export function activate(api, opts = {}) {
     const args = ["sim", "peek", "--out", frameFile, ...(device ? ["--device", device] : [])];
     const b = bin();
     if (refusedWatch !== b) {
-      const r = await run(b, [...args, "--watch"]);
+      const r = await call(b, [...args, "--watch"]);
       if (r.code !== 2) return r;
-      const plain = await run(b, args);
+      const plain = await call(b, args);
       if (plain.code !== 2) refusedWatch = b;
       return plain;
     }
-    return run(b, args);
+    return call(b, args);
   }
 
   async function read() {
-    const [pr, sr] = await Promise.all([peekRun(), run(bin(), ["sim", "status", "--json"])]);
-    if (pr.code === "ENOENT" || sr.code === "ENOENT") {
-      setFound(false);
-      return { lines: [], frame: null, note: NOT_FOUND };
-    }
-    if (pr.code === "EACCES" || sr.code === "EACCES") {
-      setFound(false, NOT_RUNNABLE);
-      return { lines: [], frame: null, note: NOT_RUNNABLE };
-    }
-    setFound(true);
+    const [pr, sr] = await Promise.all([peekRun(), call(bin(), ["sim", "status", "--json"])]);
+    const missing = [pr, sr].map((r) => runFailure(r)).find((f) => f && !f.found);
+    if (missing) return { lines: [], frame: null, note: missing.message };
     const peek = parseJsonLine(pr.stdout);
     const status = sr.code === 0 ? parseJsonLine(sr.stdout) : null;
     let frame = null;
@@ -94,33 +88,12 @@ export function activate(api, opts = {}) {
     return { lines, frame: null, note: peekNote(peek, pr), ...extra };
   }
 
-  // A tap reaches ciqkit as a read does, so it says on the status line whether ciqkit was found.
-  const noteReach = (r) => {
-    if (r.code === "ENOENT") setFound(false);
-    else if (r.code === "EACCES") setFound(false, NOT_RUNNABLE);
-    else setFound(true);
-  };
-
   api.on("action", async (e) => {
-    if (QUIT_ARGV[e.action]) {
-      const r = await run(bin(), QUIT_ARGV[e.action], { timeoutMs: QUIT_TIMEOUT_MS });
-      noteReach(r);
-      return quitAnswer(r, { force: e.action === "forceClose" });
-    }
-    const argv = HOLD_ARGV[e.action];
-    if (!argv) return { ok: false, message: "That button is not known." };
-    const r = await run(bin(), argv);
-    noteReach(r);
-    if (r.code === "ENOENT") return { ok: false, message: NOT_FOUND };
-    if (r.code === "EACCES") return { ok: false, message: NOT_RUNNABLE };
-    if (r.code === "TIMEOUT") return { ok: false, message: "ciqkit did not answer in time; refresh the tile to see whether it took." };
-    if (r.code !== 0) {
-      const why = (r.stderr || r.stdout).trim().split("\n").pop();
-      return { ok: false, message: why ? `ciqkit said: ${why.slice(0, 120)}` : "ciqkit could not do that." };
-    }
-    return { ok: true, message: HOLD_DONE[e.action] };
+    const a = Object.hasOwn(ACTIONS, e.action) ? ACTIONS[e.action] : null;
+    if (!a) return { ok: false, message: "That button is not known." };
+    return a.answer(await call(bin(), a.argv, a.timeoutMs ? { timeoutMs: a.timeoutMs } : undefined));
   });
 
-  api.tile({ title: "Garmin simulator", actions: [...Object.keys(HOLD_ARGV), ...Object.keys(QUIT_ARGV)], read });
+  api.tile({ title: "Garmin simulator", actions: Object.keys(ACTIONS), read });
   api.setStatus({ tone: "ok", text: "Ready: the tile checks for ciqkit when it first shows." });
 }
