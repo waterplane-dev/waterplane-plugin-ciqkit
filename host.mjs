@@ -19,7 +19,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quitAnswer, NOT_FOUND, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
+import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quitAnswer, NOT_FOUND, NOT_RUNNABLE, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
 
 /** Hold buttons → ciqkit argv (verified against `ciqkit hold --help`, `ciqkit resume --help`). */
 export const HOLD_ARGV = {
@@ -44,9 +44,9 @@ export function activate(api, opts = {}) {
   const bin = () => String(api.settings().ciqkit ?? "").trim() || "ciqkit";
   const frameFile = join(api.dataDir, "frame.png");
 
-  const setFound = (ok) => api.setStatus(ok
+  const setFound = (ok, text = NOT_FOUND) => api.setStatus(ok
     ? { tone: "ok", text: "Working: ciqkit found." }
-    : { tone: "bad", text: NOT_FOUND });
+    : { tone: "bad", text });
 
   // `--watch` (ciqkit b3d4e37): the whole watch head, bezel and buttons, not only its display. A ciqkit
   // from before it refuses the flag as a usage error (exit 2): then the plain peek, and that ciqkit path
@@ -69,6 +69,10 @@ export function activate(api, opts = {}) {
     if (pr.code === "ENOENT" || sr.code === "ENOENT") {
       setFound(false);
       return { lines: [], frame: null, note: NOT_FOUND };
+    }
+    if (pr.code === "EACCES" || sr.code === "EACCES") {
+      setFound(false, NOT_RUNNABLE);
+      return { lines: [], frame: null, note: NOT_RUNNABLE };
     }
     setFound(true);
     const peek = parseJsonLine(pr.stdout);
@@ -96,6 +100,7 @@ export function activate(api, opts = {}) {
     if (!argv) return { ok: false, message: "That button is not known." };
     const r = await run(bin(), argv);
     if (r.code === "ENOENT") return { ok: false, message: NOT_FOUND };
+    if (r.code === "EACCES") return { ok: false, message: NOT_RUNNABLE };
     if (r.code !== 0) {
       const why = (r.stderr || r.stdout).trim().split("\n").pop();
       return { ok: false, message: why ? `ciqkit said: ${why.slice(0, 120)}` : "ciqkit could not do that." };

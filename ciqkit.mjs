@@ -14,17 +14,19 @@ export const TIMEOUT_MS = 8000;
 export const QUIT_TIMEOUT_MS = 80_000;
 export const MAX_STDOUT = 256 * 1024;
 export const NOT_FOUND = "ciqkit not found — set its full path in this plugin's settings.";
+/** The path names something that is not a program (a folder, a file without the x bit): EACCES. */
+export const NOT_RUNNABLE = "ciqkit cannot be run from that path — set the full path of the ciqkit program in this plugin's settings.";
 
 /**
  * Runs a program with no shell. Resolves {code, stdout, stderr}; code is the
- * exit status, or "ENOENT" / "TIMEOUT" / "ERROR" when it never ran to an exit.
+ * exit status, or "ENOENT" / "EACCES" / "TIMEOUT" / "ERROR" when it never ran to an exit.
  * A call may pass its own `{ timeoutMs }`.
  */
 export function makeRun({ timeoutMs = TIMEOUT_MS } = {}) {
   return (bin, args, { timeoutMs: callMs = timeoutMs } = {}) => new Promise((resolve) => {
     execFile(bin, args, { timeout: callMs, maxBuffer: MAX_STDOUT, windowsHide: true }, (err, stdout, stderr) => {
       if (!err) return resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) });
-      const code = err.code === "ENOENT" ? "ENOENT"
+      const code = err.code === "ENOENT" || err.code === "EACCES" ? err.code
         : err.killed || err.signal ? "TIMEOUT"
         : typeof err.code === "number" ? err.code : "ERROR";
       resolve({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
@@ -63,6 +65,7 @@ export function capturedMs(v) {
 /** The sentence for a failed peek. */
 export function peekNote(peek, run, now = Date.now()) {
   if (run?.code === "ENOENT") return NOT_FOUND;
+  if (run?.code === "EACCES") return NOT_RUNNABLE;
   if (run?.code === "TIMEOUT") return "The simulator did not answer in time.";
   const code = peek?.code;
   if (code === "no_simulator") return crashNote(peek, now) ?? "The simulator is not running.";
@@ -113,6 +116,7 @@ export function jobUsers({ peek, status }) {
  */
 export function quitAnswer(run, { force = false } = {}) {
   if (run?.code === "ENOENT") return { ok: false, message: NOT_FOUND };
+  if (run?.code === "EACCES") return { ok: false, message: NOT_RUNNABLE };
   if (run?.code === "TIMEOUT") return { ok: false, message: `ciqkit did not answer within ${QUIT_TIMEOUT_MS / 1000} s; the simulator may still close. Refresh the tile to see.` };
   if (run?.code === 2) return { ok: false, message: "This ciqkit cannot close the simulator (it has no sim quit): update ciqkit." };
   const r = parseJsonLine(run?.stdout);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, quitAnswer, QUIT_TIMEOUT_MS } from "../ciqkit.mjs";
+import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE } from "../ciqkit.mjs";
 import { activate, HOLD_ARGV, QUIT_ARGV } from "../host.mjs";
 
 test("durations are compact", () => {
@@ -264,4 +264,20 @@ test("pin: a read with a picture sets the found status and carries capturedAt on
   const r = await reg.tile.read();
   assert.deepEqual(r, { lines: [], frame: { mime: "image/png", bytes: new Uint8Array([1]) } }, "status timed out: no queue line, no note");
   assert.deepEqual(s, { tone: "ok", text: "Working: ciqkit found." });
+});
+
+test("fix: a ciqkit path that exists but cannot be run is named, on the tile, the status line and the buttons", async () => {
+  const notExec = join(mkdtempSync(join(tmpdir(), "ciq-")), "ciqkit");
+  writeFileSync(notExec, "#!/bin/sh\n");
+  const real = makeRun();
+  assert.equal((await real(notExec, [])).code, "EACCES", "a file without the x bit");
+  assert.equal((await real(tmpdir(), [])).code, "EACCES", "a folder");
+  const { api, reg, s } = fakeApi({ ciqkit: notExec });
+  activate(api, { run: real });
+  const r = await reg.tile.read();
+  assert.equal(r.note, NOT_RUNNABLE);
+  assert.equal(s.tone, "bad");
+  assert.equal(s.text, NOT_RUNNABLE);
+  assert.deepEqual(await reg.action({ action: "pause15" }), { ok: false, message: NOT_RUNNABLE });
+  assert.deepEqual(await reg.action({ action: "close" }), { ok: false, message: NOT_RUNNABLE });
 });
