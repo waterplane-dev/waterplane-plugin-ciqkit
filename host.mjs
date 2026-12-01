@@ -48,10 +48,24 @@ export function activate(api, opts = {}) {
     ? { tone: "ok", text: "Working: ciqkit found." }
     : { tone: "bad", text: NOT_FOUND });
 
-  async function read() {
+  // `--watch` (ciqkit b3d4e37): the whole watch head, bezel and buttons, not only its display. A ciqkit
+  // from before it refuses the flag as a usage error (exit 2): then the plain peek, and that ciqkit path
+  // is not asked again until the setting names another one.
+  let refusedWatch = null;
+  async function peekRun() {
     const device = String(api.settings().device ?? "").trim();
-    const peekArgs = ["sim", "peek", "--out", frameFile, ...(device ? ["--device", device] : [])];
-    const [pr, sr] = await Promise.all([run(bin(), peekArgs), run(bin(), ["sim", "status", "--json"])]);
+    const args = ["sim", "peek", "--out", frameFile, ...(device ? ["--device", device] : [])];
+    const b = bin();
+    if (refusedWatch !== b) {
+      const r = await run(b, [...args, "--watch"]);
+      if (r.code !== 2) return r;
+      refusedWatch = b;
+    }
+    return run(b, args);
+  }
+
+  async function read() {
+    const [pr, sr] = await Promise.all([peekRun(), run(bin(), ["sim", "status", "--json"])]);
     if (pr.code === "ENOENT" || sr.code === "ENOENT") {
       setFound(false);
       return { lines: [], frame: null, note: NOT_FOUND };

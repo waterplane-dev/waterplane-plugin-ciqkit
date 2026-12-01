@@ -75,7 +75,24 @@ test("read(): frame, lines and device argument", async () => {
   assert.equal(r.frame.bytes.length, 4);
   assert.equal(r.frame.capturedAt, 1700000000000);
   assert.ok(seen.some((a) => a.includes("--device") && a.includes("venu3")));
+  assert.ok(seen.some((a) => a[2] === "peek" && a.includes("--watch")), "asks for the whole watch");
   assert.deepEqual(r.lines, [{ text: "Simulator queue idle", tone: "dim" }]);
+});
+
+test("read(): a ciqkit without --watch (usage, exit 2) gets the plain peek, and is not asked again", async () => {
+  const { api, reg, dir } = fakeApi({ ciqkit: "/old/ciqkit" });
+  const peeks = [];
+  const run = async (bin, args) => {
+    if (args[1] !== "peek") return { code: 0, stdout: JSON.stringify({ ok: true, running: false, jobs: [] }) };
+    peeks.push(args.includes("--watch"));
+    if (args.includes("--watch")) return { code: 2, stdout: "", stderr: "ciqkit sim: error: unrecognized arguments: --watch" };
+    writeFileSync(join(dir, "frame.png"), Buffer.from([137, 80, 78, 71]));
+    return { code: 0, stdout: JSON.stringify({ ok: true, captured_at: 1700000000, source: "live" }) };
+  };
+  activate(api, { run });
+  assert.equal((await reg.tile.read()).frame.bytes.length, 4);
+  assert.equal((await reg.tile.read()).frame.bytes.length, 4);
+  assert.deepEqual(peeks, [true, false, false]);
 });
 
 test("read(): sim off gives a note, not a throw", async () => {
