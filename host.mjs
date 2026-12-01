@@ -91,16 +91,26 @@ export function activate(api, opts = {}) {
     return { lines, frame: null, note: peekNote(peek, pr), ...extra };
   }
 
+  // A tap reaches ciqkit as a read does, so it says on the status line whether ciqkit was found.
+  const noteReach = (r) => {
+    if (r.code === "ENOENT") setFound(false);
+    else if (r.code === "EACCES") setFound(false, NOT_RUNNABLE);
+    else setFound(true);
+  };
+
   api.on("action", async (e) => {
     if (QUIT_ARGV[e.action]) {
       const r = await run(bin(), QUIT_ARGV[e.action], { timeoutMs: QUIT_TIMEOUT_MS });
+      noteReach(r);
       return quitAnswer(r, { force: e.action === "forceClose" });
     }
     const argv = HOLD_ARGV[e.action];
     if (!argv) return { ok: false, message: "That button is not known." };
     const r = await run(bin(), argv);
+    noteReach(r);
     if (r.code === "ENOENT") return { ok: false, message: NOT_FOUND };
     if (r.code === "EACCES") return { ok: false, message: NOT_RUNNABLE };
+    if (r.code === "TIMEOUT") return { ok: false, message: "ciqkit did not answer in time; refresh the tile to see whether it took." };
     if (r.code !== 0) {
       const why = (r.stderr || r.stdout).trim().split("\n").pop();
       return { ok: false, message: why ? `ciqkit said: ${why.slice(0, 120)}` : "ciqkit could not do that." };

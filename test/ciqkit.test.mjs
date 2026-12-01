@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE } from "../ciqkit.mjs";
+import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND } from "../ciqkit.mjs";
 import { activate, HOLD_ARGV, QUIT_ARGV } from "../host.mjs";
 
 test("durations are compact", () => {
@@ -280,4 +280,25 @@ test("fix: a ciqkit path that exists but cannot be run is named, on the tile, th
   assert.equal(s.text, NOT_RUNNABLE);
   assert.deepEqual(await reg.action({ action: "pause15" }), { ok: false, message: NOT_RUNNABLE });
   assert.deepEqual(await reg.action({ action: "close" }), { ok: false, message: NOT_RUNNABLE });
+});
+
+test("fix: a hold button that times out says so, since the hold may still have applied", async () => {
+  const { api, reg } = fakeApi();
+  activate(api, { run: async () => ({ code: "TIMEOUT", stdout: "", stderr: "" }) });
+  assert.deepEqual(await reg.action({ action: "pause15" }),
+    { ok: false, message: "ciqkit did not answer in time; refresh the tile to see whether it took." });
+});
+
+test("fix: a button tells the status line whether ciqkit was found, as the tile's read does", async () => {
+  const { api, reg, s } = fakeApi();
+  let code = "ENOENT";
+  activate(api, { run: async () => ({ code, stdout: "", stderr: "" }) });
+  await reg.action({ action: "resume" });
+  assert.deepEqual(s, { tone: "bad", text: NOT_FOUND }, "not found on a tap");
+  code = 0;
+  await reg.action({ action: "resume" });
+  assert.deepEqual(s, { tone: "ok", text: "Working: ciqkit found." }, "found again once it ran");
+  code = "ENOENT";
+  await reg.action({ action: "close" });
+  assert.equal(s.tone, "bad", "the close buttons too");
 });
