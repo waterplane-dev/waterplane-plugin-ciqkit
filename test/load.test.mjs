@@ -52,3 +52,11 @@ test("activate() registers a tile with the five actions, an action handler, and 
   assert.deepEqual(calls.on.map((x) => x[0]), ["action"]);
   assert.deepEqual(calls.other, []);
 });
+
+test("a tile read answers inside the host's budget for it (PLUGIN_TILE_TIMEOUT_MS), so the words are ours", async (t) => {
+  let mod;
+  try { mod = await import(pathToFileURL(CONTRACT).href); } catch (err) { t.skip(`usmc's built shared package is not available: ${err.message}`); return; }
+  const { TIMEOUT_MS } = await import(pathToFileURL(join(REPO, "ciqkit.mjs")).href);
+  // read() runs peek and status side by side; a peek refused for --watch is re-run plain, but that refusal is a usage error, answered at once.
+  assert.ok(TIMEOUT_MS < mod.PLUGIN_TILE_TIMEOUT_MS, `${TIMEOUT_MS} ms per ciqkit call vs the host's ${mod.PLUGIN_TILE_TIMEOUT_MS} ms`);
+});

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND } from "../ciqkit.mjs";
+import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND } from "../ciqkit.mjs";
 import { activate, ACTIONS } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
@@ -320,4 +320,18 @@ test("fix: a usage error that is not about --watch (both peeks refused) does not
   settings.device = "venu3";
   await reg.tile.read();
   assert.deepEqual(peeks, [true, false, true], "the next read asks for --watch again");
+});
+
+test("the tile and users read the running job from the same sources, in the same order", () => {
+  const status = { ok: true, jobs: [{ id: "j2", state: "running", label: "watch-tests", client_pid: null }] };
+  const peek = { running_job: { id: "j2", label: "watch-tests", client_pid: 4242 } };
+  assert.deepEqual(runningJobs({ peek, status }).map((j) => j.client_pid), [null, 4242], "status first, then peek");
+  assert.deepEqual(jobUsers({ peek, status }), [{ pid: 4242 }], "TCP status: the pid comes from peek's copy of the same job");
+  assert.equal(tileLines({ peek, status })[0].text, "Running: watch-tests");
+  assert.deepEqual(runningJobs({ peek: { running_job: "j2" }, status: { jobs: "x" } }), [], "only objects are jobs");
+});
+
+test("a running job without a label is still named, as \"a job\"; time comes from the now seam", () => {
+  assert.deepEqual(tileLines({ peek: null, status: { ok: true, jobs: [{ state: "running", started: 1000 }] }, now: 1_000_000 + 1000 * 1000 })[0],
+    { text: "Running: a job · 17 min" });
 });

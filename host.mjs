@@ -81,7 +81,7 @@ export function activate(api, opts = {}) {
         if (bytes.length) frame = { mime: "image/png", bytes, ...(capturedMs(peek?.captured_at) ? { capturedAt: capturedMs(peek.captured_at) } : {}) };
       } catch { /* falls through to the note */ }
     }
-    const lines = tileLines({ peek, status, framed: !!frame });
+    const lines = tileLines({ peek, status });
     const users = jobUsers({ peek, status });
     const extra = users.length ? { users } : {};
     if (frame) return { lines, frame, ...extra };

@@ -118,6 +118,18 @@ export function jobName(j) {
 }
 
 /**
+ * Where the running job is read from, for every caller: `sim status --json`'s job in state
+ * "running" first (the broker's own list), then peek's `running_job`. Objects only, in that order.
+ * The tile names the first that has a label, else the first; `users` takes the first that has a pid, so both read
+ * the same sources in the same order. (status's `current` is the LAST job's id, not a job: unused.)
+ */
+export function runningJobs({ peek, status }) {
+  const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
+  return [jobs.find((j) => j?.state === "running"), peek?.running_job]
+    .filter((j) => j && typeof j === "object" && !Array.isArray(j));
+}
+
+/**
  * The pids using the simulator (plugin API 2.15 `users`): the running job's
  * `client_pid`, the process that submitted it as the kernel saw it (ciqkit
  * 945c27f). From `sim status --json` (its running job), else peek's
@@ -125,9 +137,7 @@ export function jobName(j) {
  * transport (Windows) or an older ciqkit: then nobody is named.
  */
 export function jobUsers({ peek, status }) {
-  const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
-  const pid = [jobs.find((j) => j?.state === "running")?.client_pid, peek?.running_job?.client_pid]
-    .find((p) => Number.isInteger(p) && p > 1);
+  const pid = runningJobs({ peek, status }).map((j) => j.client_pid).find((p) => Number.isInteger(p) && p > 1);
   return pid ? [{ pid }] : [];
 }
 
@@ -194,15 +204,15 @@ export function holdLine(hold) {
 
 /**
  * The status lines (at most 6). `peek` is the parsed peek answer or null,
- * `status` the parsed `sim status --json` or null (failed to run).
+ * `status` the parsed `sim status --json` or null (failed to run). `now` in ms.
  */
-export function tileLines({ peek, status, framed }) {
+export function tileLines({ peek, status, now = Date.now() }) {
   const out = [];
   const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
-  const running = jobs.find((j) => j?.state === "running") ?? status?.current ?? null;
-  const rj = running && typeof running === "object" && running.label !== undefined ? running : peek?.running_job ?? null;
+  const candidates = runningJobs({ peek, status });
+  const rj = candidates.find((j) => j.label !== undefined) ?? candidates[0];
   if (rj) {
-    const secs = rj.running_s ?? (rj.started ? Date.now() / 1000 - Number(rj.started) : null);
+    const secs = rj.running_s ?? (rj.started ? now / 1000 - Number(rj.started) : null);
     const what = jobName(rj);
     out.push({ text: `Running: ${what}${secs != null && Number.isFinite(Number(secs)) ? ` · ${fmtDuration(secs)}` : ""}` });
   }
