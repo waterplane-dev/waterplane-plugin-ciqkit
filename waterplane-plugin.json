@@ -3,10 +3,11 @@
   "name": "Garmin simulator",
   "version": "1.0.0",
   "apiVersion": "2.13",
-  "description": "A picture tile on the main phone view showing the Garmin Connect IQ simulator's screen (read through ciqkit sim peek, which never raises a window or starts anything), what it is running, what is queued, and buttons to pause or resume the simulator.",
+  "description": "A picture tile on a repo's card on Home, switched on per repo, showing the Garmin Connect IQ simulator's screen (read through ciqkit sim peek, which never raises a window or starts anything), what it is running, what is queued, and buttons to pause or resume the simulator.",
   "summary": "Shows the Garmin simulator's watch screen on the phone, with pause and resume buttons.",
   "places": [
-    "Main view: a Garmin simulator tile with pause and resume",
+    "Repo card on Home: a Garmin simulator tile with pause and resume",
+    "Repo ⋯ › set up this repo › Simulators: show it on that repo's card",
     "Settings: the ciqkit program and an optional watch model"
   ],
   "settings": [

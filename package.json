@@ -1,7 +1,7 @@
 {
   "name": "waterplane-plugin-ciqkit",
   "version": "1.0.0",
-  "description": "Garmin simulator — shows the Connect IQ simulator (driven by ciqkit) as a picture tile on waterplane's main phone view. A waterplane plugin (see README.md).",
+  "description": "Garmin simulator — shows the Connect IQ simulator (driven by ciqkit) as a picture tile on a repo's card in waterplane. A waterplane plugin (see README.md).",
   "type": "module",
   "private": true,
   "main": "host.mjs",
