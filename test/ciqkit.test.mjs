@@ -33,8 +33,12 @@ test("hold lines", () => {
 });
 
 test("no broker: queue idle, no picture age", () => {
-  assert.deepEqual(tileLines({ peek: null, status: { ok: true, running: false, jobs: [] }, framed: false }),
+  assert.deepEqual(tileLines({ peek: null, status: { ok: true, running: false, jobs: [] } }),
     [{ text: "Simulator queue idle", tone: "dim" }]);
+});
+
+test("no picture: no idle line, the note already says the simulator is not running", () => {
+  assert.deepEqual(tileLines({ peek: null, status: { ok: true, running: false, jobs: [] }, framed: false }), []);
 });
 
 test("a running job, a queue, a hold and a stale picture", () => {

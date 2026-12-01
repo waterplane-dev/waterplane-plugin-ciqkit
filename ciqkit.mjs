@@ -212,9 +212,10 @@ export function holdLine(hold) {
 
 /**
  * The status lines (at most 6). `peek` is the parsed peek answer or null,
- * `status` the parsed `sim status --json` or null (failed to run). `now` in ms.
+ * `status` the parsed `sim status --json` or null (failed to run). `framed`: a picture was read
+ * (false: the idle line is left out, the note says it). `now` in ms.
  */
-export function tileLines({ peek, status, now = Date.now() }) {
+export function tileLines({ peek, status, framed = true, now = Date.now() }) {
   const out = [];
   const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
   const candidates = runningJobs({ peek, status });
@@ -225,7 +226,8 @@ export function tileLines({ peek, status, now = Date.now() }) {
     out.push({ text: `Running: ${what}${secs != null && Number.isFinite(Number(secs)) ? ` · ${fmtDuration(secs)}` : ""}` });
   }
   if (status && status.ok !== false) {
-    if (status.running === false && !jobs.length) out.push({ text: "Simulator queue idle", tone: "dim" });
+    // Without a picture the note already says the simulator is not running: "queue idle" would only repeat it.
+    if (status.running === false && !jobs.length) { if (framed) out.push({ text: "Simulator queue idle", tone: "dim" }); }
     else {
       const queued = jobs.filter((j) => j?.state === "queued").length;
       out.push({ text: queued ? `${queued} queued` : "Nothing queued", tone: queued ? undefined : "dim" });
