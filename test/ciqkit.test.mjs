@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs } from "../ciqkit.mjs";
-import { activate, HOLD_ARGV } from "../host.mjs";
+import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, quitAnswer, QUIT_TIMEOUT_MS } from "../ciqkit.mjs";
+import { activate, HOLD_ARGV, QUIT_ARGV } from "../host.mjs";
 
 test("durations are compact", () => {
   assert.equal(fmtDuration(9), "9 s");
@@ -105,4 +105,79 @@ test("actions run the right argv and answer in words", async () => {
   assert.deepEqual(await reg.action({ action: "resume" }), { ok: true, message: "Resumed." });
   assert.deepEqual(seen, [HOLD_ARGV.pause15, HOLD_ARGV.resume]);
   assert.equal((await reg.action({ action: "nope" })).ok, false);
+});
+
+test("users: the running job's client_pid, from status, else peek; none when unknown", () => {
+  const status = { ok: true, jobs: [{ id: "j1", state: "queued", client_pid: 111 }, { id: "j2", state: "running", client_pid: 4242 }] };
+  assert.deepEqual(jobUsers({ status, peek: { running_job: { client_pid: 999 } } }), [{ pid: 4242 }], "status wins; a queued job's pid is not a user");
+  assert.deepEqual(jobUsers({ status: null, peek: { running_job: { id: "j2", client_pid: 4242 } } }), [{ pid: 4242 }]);
+  assert.deepEqual(jobUsers({ status: { jobs: [{ state: "running", client_pid: null }] }, peek: null }), [], "TCP transport: null");
+  assert.deepEqual(jobUsers({ status: { jobs: [{ state: "running" }] }, peek: { running_job: null } }), [], "an older ciqkit");
+  assert.deepEqual(jobUsers({ status: { jobs: [{ state: "running", client_pid: 1 }] }, peek: { running_job: { client_pid: "7" } } }), [], "pid 1 and a string are not pids");
+  assert.deepEqual(jobUsers({ status: null, peek: null }), []);
+});
+
+test("read(): the running job's client_pid goes out as users, with or without a picture", async () => {
+  const { api, reg } = fakeApi();
+  const calls = [];
+  const run = async (bin, args) => {
+    calls.push(args.join(" "));
+    return args[1] === "peek"
+      ? { code: 1, stdout: JSON.stringify({ ok: false, code: "no_simulator", running_job: { id: "j2", label: "watch-tests", client_pid: 4242 } }) }
+      : { code: 0, stdout: JSON.stringify({ ok: true, running: true, jobs: [{ id: "j2", state: "running", label: "watch-tests", client_pid: 4242 }] }) };
+  };
+  activate(api, { run });
+  const r = await reg.tile.read();
+  assert.deepEqual(r.users, [{ pid: 4242 }]);
+  assert.equal(calls.length, 2, "no call beyond peek and status");
+  const idle = fakeApi();
+  activate(idle.api, { run: async (b, a) => ({ code: 0, stdout: JSON.stringify(a[1] === "peek" ? { ok: false, code: "no_simulator" } : { ok: true, running: false, jobs: [] }) }) });
+  assert.equal("users" in await idle.reg.tile.read(), false);
+});
+
+const out = (o) => JSON.stringify(o);
+
+test("quit answers: closed, none running, cancelled jobs, a hold kept", () => {
+  assert.deepEqual(quitAnswer({ code: 0, stdout: out({ ok: true, was_running: true, still_running: false, cancelled: [], hold: null, via: "broker" }) }),
+    { ok: true, message: "Closed the simulator." });
+  assert.deepEqual(quitAnswer({ code: 0, stdout: out({ ok: true, was_running: false, still_running: false, cancelled: [], hold: null, via: "direct" }) }),
+    { ok: true, message: "The simulator was not running, so there was nothing to close." });
+  assert.deepEqual(quitAnswer({ code: 0, stdout: out({ ok: true, was_running: true, cancelled: ["a", "b"], hold: { mode: "pause", until_local: "14:35" } }) }, { force: true }),
+    { ok: true, message: "Closed the simulator. Cancelled 2 jobs. Paused until 14:35." });
+});
+
+test("quit answers: a refusal names the running job and points at Force close", () => {
+  const busy = { ok: false, code: "in_use", error: "the simulator is in use by job j2, watch-tests", hold: null,
+    running_job: { id: "j2", label: "watch-tests", app: "Pulse", started: 1, owner: "s1", client_pid: 4242 },
+    jobs: [{ id: "j2", state: "running" }, { id: "j3", state: "queued" }] };
+  assert.deepEqual(quitAnswer({ code: 75, stdout: out(busy) }),
+    { ok: false, message: "Not closed: the simulator is running watch-tests (Pulse), and 1 job is waiting. Tap Force close to cancel the jobs and close it." });
+  assert.deepEqual(quitAnswer({ code: 75, stdout: out({ ...busy, running_job: null, jobs: [{ id: "j3" }, { id: "j4" }] }) }),
+    { ok: false, message: "Not closed: 2 jobs are waiting for the simulator. Tap Force close to cancel the jobs and close it." });
+  assert.deepEqual(quitAnswer({ code: 75, stdout: out({ ok: false, code: "in_use", error: "the `sim` lease is held by run.sh", lease: { who: "run.sh", pid: 9 }, via: "direct" }) }),
+    { ok: false, message: "Not closed: a script holds the simulator (run.sh). Tap Force close to close it anyway." });
+  assert.match(quitAnswer({ code: 75, stdout: out(busy) }, { force: true }).message,
+    /^Not closed: the simulator is running watch-tests \(Pulse\), and 1 job is waiting, and it did not stop at a safe point in time\. Try Force close again/);
+});
+
+test("quit answers: failures, a missing ciqkit, an old ciqkit, a timeout", () => {
+  assert.deepEqual(quitAnswer({ code: 1, stdout: out({ ok: false, code: "internal", error: "the simulator is still running after the kill", still_running: true }) }),
+    { ok: false, message: "The simulator is still running after ciqkit tried to close it." });
+  assert.deepEqual(quitAnswer({ code: 1, stdout: out({ ok: false, code: "internal", error: "quit needs the sim extra" }) }),
+    { ok: false, message: "Not closed: ciqkit said: quit needs the sim extra" });
+  assert.match(quitAnswer({ code: "ENOENT", stdout: "" }).message, /^ciqkit not found/);
+  assert.match(quitAnswer({ code: 2, stdout: "", stderr: "invalid choice: 'quit'" }).message, /update ciqkit/);
+  assert.match(quitAnswer({ code: "TIMEOUT", stdout: "" }).message, /did not answer within 80 s; the simulator may still close/);
+  assert.equal(quitAnswer({ code: 1, stdout: "", stderr: "" }).message, "Not closed: ciqkit could not close the simulator.");
+});
+
+test("close buttons run sim quit (and --force) with the long timeout, through the configured program, and answer in words", async () => {
+  const { api, reg } = fakeApi({ ciqkit: "/x/ciqkit" });
+  const seen = [];
+  activate(api, { run: async (b, a, o) => { seen.push([b, a, o]); return { code: 0, stdout: out({ ok: true, was_running: true, cancelled: a.includes("--force") ? ["j2"] : [], hold: null }) }; } });
+  assert.deepEqual(await reg.action({ action: "close" }), { ok: true, message: "Closed the simulator." });
+  assert.deepEqual(await reg.action({ action: "forceClose" }), { ok: true, message: "Closed the simulator. Cancelled 1 job." });
+  assert.deepEqual(seen, [["/x/ciqkit", QUIT_ARGV.close, { timeoutMs: QUIT_TIMEOUT_MS }], ["/x/ciqkit", QUIT_ARGV.forceClose, { timeoutMs: QUIT_TIMEOUT_MS }]]);
+  assert.deepEqual(QUIT_ARGV, { close: ["sim", "quit"], forceClose: ["sim", "quit", "--force"] });
+  assert.ok(QUIT_TIMEOUT_MS < 90_000, "answers before the core's 90 s action budget");
 });

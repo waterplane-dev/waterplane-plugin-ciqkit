@@ -6,15 +6,23 @@
 import { execFile } from "node:child_process";
 
 export const TIMEOUT_MS = 8000;
+/**
+ * `sim quit` waits for the running chunk's end (up to 30 s in ciqkit) and then
+ * closes the simulator, so it gets longer than a read — but stays under the
+ * core's 90 s budget for an action, so the answer is ours, in words.
+ */
+export const QUIT_TIMEOUT_MS = 80_000;
 export const MAX_STDOUT = 256 * 1024;
+export const NOT_FOUND = "ciqkit not found — set its full path in this plugin's settings.";
 
 /**
  * Runs a program with no shell. Resolves {code, stdout, stderr}; code is the
  * exit status, or "ENOENT" / "TIMEOUT" / "ERROR" when it never ran to an exit.
+ * A call may pass its own `{ timeoutMs }`.
  */
 export function makeRun({ timeoutMs = TIMEOUT_MS } = {}) {
-  return (bin, args) => new Promise((resolve) => {
-    execFile(bin, args, { timeout: timeoutMs, maxBuffer: MAX_STDOUT, windowsHide: true }, (err, stdout, stderr) => {
+  return (bin, args, { timeoutMs: callMs = timeoutMs } = {}) => new Promise((resolve) => {
+    execFile(bin, args, { timeout: callMs, maxBuffer: MAX_STDOUT, windowsHide: true }, (err, stdout, stderr) => {
       if (!err) return resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) });
       const code = err.code === "ENOENT" ? "ENOENT"
         : err.killed || err.signal ? "TIMEOUT"
@@ -54,7 +62,7 @@ export function capturedMs(v) {
 
 /** The sentence for a failed peek. */
 export function peekNote(peek, run) {
-  if (run?.code === "ENOENT") return "ciqkit not found — set its full path in this plugin's settings.";
+  if (run?.code === "ENOENT") return NOT_FOUND;
   if (run?.code === "TIMEOUT") return "The simulator did not answer in time.";
   const code = peek?.code;
   if (code === "no_simulator") return "The simulator is not running.";
@@ -62,6 +70,62 @@ export function peekNote(peek, run) {
   const reason = String(peek?.reason ?? peek?.error ?? "").trim();
   if (/screen recording/i.test(reason)) return "ciqkit may not look at the screen: allow Screen Recording for it in macOS settings.";
   return reason ? `No picture: ${reason.replace(/\.$/, "")}.` : "No picture from the simulator.";
+}
+
+/** "watch-tests (Pulse)": a job's label and app, as the tile and the close answer name it. */
+export function jobName(j) {
+  return [j?.label, j?.app ? `(${j.app})` : ""].filter(Boolean).join(" ") || "a job";
+}
+
+/**
+ * The pids using the simulator (plugin API 2.15 `users`): the running job's
+ * `client_pid`, the process that submitted it as the kernel saw it (ciqkit
+ * 945c27f). From `sim status --json` (its running job), else peek's
+ * `running_job`; both are read anyway, so this costs no call. Null on the TCP
+ * transport (Windows) or an older ciqkit: then nobody is named.
+ */
+export function jobUsers({ peek, status }) {
+  const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
+  const pid = [jobs.find((j) => j?.state === "running")?.client_pid, peek?.running_job?.client_pid]
+    .find((p) => Number.isInteger(p) && p > 1);
+  return pid ? [{ pid }] : [];
+}
+
+/**
+ * The words for `ciqkit sim quit [--force]`'s answer. `run` is {code, stdout,
+ * stderr}: exit 0 closed or none was running, 75 refused (`in_use`), 1 failed,
+ * 2 usage (a ciqkit from before `sim quit`). A refusal names the running job.
+ */
+export function quitAnswer(run, { force = false } = {}) {
+  if (run?.code === "ENOENT") return { ok: false, message: NOT_FOUND };
+  if (run?.code === "TIMEOUT") return { ok: false, message: `ciqkit did not answer within ${QUIT_TIMEOUT_MS / 1000} s; the simulator may still close. Refresh the tile to see.` };
+  if (run?.code === 2) return { ok: false, message: "This ciqkit cannot close the simulator (it has no sim quit): update ciqkit." };
+  const r = parseJsonLine(run?.stdout);
+  if (run?.code === 0 && r && r.ok !== false) {
+    if (!r.was_running) return { ok: true, message: "The simulator was not running, so there was nothing to close." };
+    const out = ["Closed the simulator."];
+    const n = Array.isArray(r.cancelled) ? r.cancelled.length : 0;
+    if (n) out.push(`Cancelled ${n === 1 ? "1 job" : `${n} jobs`}.`);
+    const hl = holdLine(r.hold);
+    if (hl) out.push(`${hl.text}.`);
+    return { ok: true, message: out.join(" ") };
+  }
+  if (run?.code === 75 || r?.code === "in_use") {
+    const rj = r?.running_job && typeof r.running_job === "object" ? r.running_job : null;
+    const jobs = Array.isArray(r?.jobs) ? r.jobs : [];
+    const waiting = jobs.filter((j) => !rj || j?.id !== rj.id).length;
+    const more = (k) => (k === 1 ? "1 job is" : `${k} jobs are`);
+    let who;
+    if (rj) who = `the simulator is running ${jobName(rj)}${waiting ? `, and ${more(waiting)} waiting` : ""}`;
+    else if (waiting) who = `${more(waiting)} waiting for the simulator`;
+    else if (r?.lease) who = `a script holds the simulator (${String(r.lease.who ?? "another process").slice(0, 80)})`;
+    else who = "the simulator is in use";
+    if (force) return { ok: false, message: `Not closed: ${who}, and it did not stop at a safe point in time. Try Force close again in a moment.` };
+    return { ok: false, message: `Not closed: ${who}. Tap Force close to ${rj || waiting ? "cancel the jobs and close it" : "close it anyway"}.` };
+  }
+  if (r?.still_running) return { ok: false, message: "The simulator is still running after ciqkit tried to close it." };
+  const why = String(r?.error ?? "").trim() || String(run?.stderr || run?.stdout || "").trim().split("\n").pop();
+  return { ok: false, message: why ? `Not closed: ciqkit said: ${why.slice(0, 160)}` : "Not closed: ciqkit could not close the simulator." };
 }
 
 /** The hold line, or null. */
@@ -87,7 +151,7 @@ export function tileLines({ peek, status, framed }) {
   const rj = running && typeof running === "object" && running.label !== undefined ? running : peek?.running_job ?? null;
   if (rj) {
     const secs = rj.running_s ?? (rj.started ? Date.now() / 1000 - Number(rj.started) : null);
-    const what = [rj.label, rj.app ? `(${rj.app})` : ""].filter(Boolean).join(" ") || "a job";
+    const what = jobName(rj);
     out.push({ text: `Running: ${what}${secs != null && Number.isFinite(Number(secs)) ? ` · ${fmtDuration(secs)}` : ""}` });
   }
   if (status && status.ok !== false) {

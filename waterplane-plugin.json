@@ -3,10 +3,10 @@
   "name": "Garmin simulator",
   "version": "1.0.0",
   "apiVersion": "2.13",
-  "description": "A picture tile on a repo's card on Home, switched on per repo, showing the Garmin Connect IQ simulator's screen (read through ciqkit sim peek, which never raises a window or starts anything), what it is running, what is queued, and buttons to pause or resume the simulator.",
-  "summary": "Shows the Garmin simulator's watch screen on the phone, with pause and resume buttons.",
+  "description": "A picture tile on a repo's card on Home, switched on per repo, showing the Garmin Connect IQ simulator's screen (read through ciqkit sim peek, which never raises a window or starts anything), what it is running and which session submitted it, what is queued, and buttons to pause, resume or close the simulator.",
+  "summary": "Shows the Garmin simulator's watch screen on the phone, with pause, resume and close buttons.",
   "places": [
-    "Repo card on Home: a Garmin simulator tile with pause and resume",
+    "Repo card on Home: a Garmin simulator tile with pause, resume and close",
     "Repo ⋯ › set up this repo › Simulators: show it on that repo's card",
     "Settings: the ciqkit program and an optional watch model"
   ],
@@ -46,6 +46,20 @@
       "label": "Resume",
       "note": "Lifts a pause.",
       "scope": "global"
+    },
+    {
+      "id": "close",
+      "label": "Close the simulator",
+      "note": "Closes the simulator app (ciqkit sim quit). Refused while a job is using it, unless paused.",
+      "scope": "global",
+      "confirm": "Close the Garmin simulator? A running job is refused unless you tap Force close."
+    },
+    {
+      "id": "forceClose",
+      "label": "Force close",
+      "note": "Cancels every queued and running simulator job, then closes the simulator.",
+      "scope": "global",
+      "confirm": "Cancel every queued job and close the simulator?"
     }
   ]
 }

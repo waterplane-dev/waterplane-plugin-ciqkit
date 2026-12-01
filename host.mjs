@@ -3,10 +3,15 @@
  * phone view showing the Connect IQ simulator's screen, read through
  * `ciqkit sim peek` (which never raises a window or launches anything).
  *
- * The three hold buttons are a person's taps ONLY: they are handled in
- * `api.on("action")` and nowhere else. They are deliberately NOT `api.handle`
- * methods, routes or hook handlers, and the manifest declares no `answers`, so
- * no agent can pause or resume the simulator through this plugin.
+ * The buttons — three holds (pause 15 min, pause until resumed, resume) and
+ * two closes (`ciqkit sim quit`, `sim quit --force`) — are a person's taps
+ * ONLY: they are handled in `api.on("action")` and nowhere else. They are
+ * deliberately NOT `api.handle` methods, routes or hook handlers, and the
+ * manifest declares no `answers`, so no agent can pause, resume or close the
+ * simulator through this plugin. The closes ask for two taps (`confirm`, API 2.15).
+ *
+ * A reading names the running job's submitter (`client_pid`) as `users` (2.15),
+ * so waterplane can say which session holds the simulator.
  *
  * Only one file is kept: `<dataDir>/frame.png`, overwritten on each read.
  *
@@ -14,15 +19,18 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs } from "./ciqkit.mjs";
-
-const NOT_FOUND = "ciqkit not found — set its full path in this plugin's settings.";
+import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quitAnswer, NOT_FOUND, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
 
 /** Hold buttons → ciqkit argv (verified against `ciqkit hold --help`, `ciqkit resume --help`). */
 export const HOLD_ARGV = {
   pause15: ["hold", "15m", "--reason", "paused from the phone"],
   pauseIndef: ["hold", "--indefinite", "--reason", "paused from the phone"],
   resume: ["resume"],
+};
+/** Close buttons → ciqkit argv (`ciqkit sim quit [--force]`, ciqkit 945c27f). It never starts a broker or the simulator. */
+export const QUIT_ARGV = {
+  close: ["sim", "quit"],
+  forceClose: ["sim", "quit", "--force"],
 };
 const HOLD_DONE = {
   pause15: "Paused for 15 minutes.",
@@ -59,11 +67,17 @@ export function activate(api, opts = {}) {
       } catch { /* falls through to the note */ }
     }
     const lines = tileLines({ peek, status, framed: !!frame });
-    if (frame) return { lines, frame };
-    return { lines, frame: null, note: peekNote(peek, pr) };
+    const users = jobUsers({ peek, status });
+    const extra = users.length ? { users } : {};
+    if (frame) return { lines, frame, ...extra };
+    return { lines, frame: null, note: peekNote(peek, pr), ...extra };
   }
 
   api.on("action", async (e) => {
+    if (QUIT_ARGV[e.action]) {
+      const r = await run(bin(), QUIT_ARGV[e.action], { timeoutMs: QUIT_TIMEOUT_MS });
+      return quitAnswer(r, { force: e.action === "forceClose" });
+    }
     const argv = HOLD_ARGV[e.action];
     if (!argv) return { ok: false, message: "That button is not known." };
     const r = await run(bin(), argv);
@@ -75,6 +89,6 @@ export function activate(api, opts = {}) {
     return { ok: true, message: HOLD_DONE[e.action] };
   });
 
-  api.tile({ title: "Garmin simulator", actions: Object.keys(HOLD_ARGV), read });
+  api.tile({ title: "Garmin simulator", actions: [...Object.keys(HOLD_ARGV), ...Object.keys(QUIT_ARGV)], read });
   api.setStatus({ tone: "ok", text: "Ready: the tile checks for ciqkit when it first shows." });
 }
