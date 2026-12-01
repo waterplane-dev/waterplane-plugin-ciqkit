@@ -302,3 +302,20 @@ test("fix: a button tells the status line whether ciqkit was found, as the tile'
   await reg.action({ action: "close" });
   assert.equal(s.tone, "bad", "the close buttons too");
 });
+
+test("fix: a usage error that is not about --watch (both peeks refused) does not stop asking for the whole watch", async () => {
+  const settings = { ciqkit: "/new/ciqkit", device: "-venu3" };
+  const { api, reg, dir } = fakeApi(settings);
+  const peeks = [];
+  activate(api, { run: async (bin, args) => {
+    if (args[1] !== "peek") return { code: 0, stdout: JSON.stringify({ ok: true, running: false, jobs: [] }) };
+    peeks.push(args.includes("--watch"));
+    if (args.includes("-venu3")) return { code: 2, stdout: "", stderr: "ciqkit sim peek: error: argument --device: expected one argument" };
+    writeFileSync(join(dir, "frame.png"), Buffer.from([1]));
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  } });
+  await reg.tile.read();
+  settings.device = "venu3";
+  await reg.tile.read();
+  assert.deepEqual(peeks, [true, false, true], "the next read asks for --watch again");
+});

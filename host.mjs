@@ -50,7 +50,8 @@ export function activate(api, opts = {}) {
 
   // `--watch` (ciqkit b3d4e37): the whole watch head, bezel and buttons, not only its display. A ciqkit
   // from before it refuses the flag as a usage error (exit 2): then the plain peek, and that ciqkit path
-  // is not asked again until the setting names another one.
+  // is not asked again until the setting names another one. Remembered only when the plain peek is NOT
+  // refused too: then --watch was the difference, and not some other argument (a device like "-x").
   let refusedWatch = null;
   async function peekRun() {
     const device = String(api.settings().device ?? "").trim();
@@ -59,7 +60,9 @@ export function activate(api, opts = {}) {
     if (refusedWatch !== b) {
       const r = await run(b, [...args, "--watch"]);
       if (r.code !== 2) return r;
-      refusedWatch = b;
+      const plain = await run(b, args);
+      if (plain.code !== 2) refusedWatch = b;
+      return plain;
     }
     return run(b, args);
   }
