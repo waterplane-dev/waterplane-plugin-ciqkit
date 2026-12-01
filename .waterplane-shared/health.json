@@ -3,7 +3,7 @@
     {
       "key": "failureRules",
       "name": "Failure rules outside the shared one",
-      "means": "Functions that decide on their own what a ciqkit run that never reached an exit (not found, not runnable, timed out, could not start) means for the tile, the buttons or the status line, besides the one shared rule. Each is a policy that can drift: a timeout said differently, a missing ciqkit that leaves the status saying found.",
+      "means": "Top-level functions that decide on their own what a ciqkit run that never reached an exit (not found, not runnable, timed out, could not start) means for the tile, the buttons or the status line, besides the one shared rule. Each is a policy that can drift: a timeout said differently, a missing ciqkit that leaves the status saying found.",
       "better": "lower",
       "unit": "functions",
       "run": ["node", "tools/health/failure-rules.mjs"]
