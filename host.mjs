@@ -38,6 +38,14 @@ export const ACTIONS = {
 /** How long a ciqkit path that refused `--watch` is not asked again: ciqkit is often upgraded in place. */
 export const WATCH_RETRY_MS = 30 * 60_000;
 
+/** The `ciqkit sim status` argv, the queue read beside each peek. */
+export const STATUS_ARGV = ["sim", "status", "--json"];
+
+/** The `ciqkit sim peek` argv: the one place it is built, so the flag test reads what the plugin sends. */
+export function peekArgv(frameFile, device, { watch = false } = {}) {
+  return ["sim", "peek", "--out", frameFile, ...(device ? ["--device", device] : []), ...(watch ? ["--watch"] : [])];
+}
+
 /** @param {HostPluginApi} api @param {{run?: Function, now?: () => number}} [opts] */
 export function activate(api, opts = {}) {
   const run = opts.run ?? makeRun();
@@ -61,20 +69,19 @@ export function activate(api, opts = {}) {
   let refusedWatch = null;
   async function peekRun() {
     const device = String(api.settings().device ?? "").trim();
-    const args = ["sim", "peek", "--out", frameFile, ...(device ? ["--device", device] : [])];
     const b = bin();
     if (refusedWatch?.bin !== b || now() - refusedWatch.at >= WATCH_RETRY_MS) {
-      const r = await call(b, [...args, "--watch"]);
+      const r = await call(b, peekArgv(frameFile, device, { watch: true }));
       if (r.code !== 2) return r;
-      const plain = await call(b, args);
+      const plain = await call(b, peekArgv(frameFile, device));
       if (plain.code !== 2) refusedWatch = { bin: b, at: now() };
       return plain;
     }
-    return call(b, args);
+    return call(b, peekArgv(frameFile, device));
   }
 
   async function read() {
-    const [pr, sr] = await Promise.all([peekRun(), call(bin(), ["sim", "status", "--json"])]);
+    const [pr, sr] = await Promise.all([peekRun(), call(bin(), STATUS_ARGV)]);
     const missing = [pr, sr].map((r) => runFailure(r)).find((f) => f && !f.found);
     if (missing) return { lines: [], frame: null, note: missing.message };
     const peek = parseJsonLine(pr.stdout);
