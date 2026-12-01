@@ -35,9 +35,13 @@ export const ACTIONS = {
   forceClose: { argv: ["sim", "quit", "--force"], timeoutMs: QUIT_TIMEOUT_MS, answer: (r) => quitAnswer(r, { force: true }) },
 };
 
-/** @param {HostPluginApi} api @param {{run?: Function}} [opts] */
+/** How long a ciqkit path that refused `--watch` is not asked again: ciqkit is often upgraded in place. */
+export const WATCH_RETRY_MS = 30 * 60_000;
+
+/** @param {HostPluginApi} api @param {{run?: Function, now?: () => number}} [opts] */
 export function activate(api, opts = {}) {
   const run = opts.run ?? makeRun();
+  const now = opts.now ?? Date.now;
   const bin = () => String(api.settings().ciqkit ?? "").trim() || "ciqkit";
   const frameFile = join(api.dataDir, "frame.png");
 
@@ -51,18 +55,19 @@ export function activate(api, opts = {}) {
 
   // `--watch` (ciqkit b3d4e37): the whole watch head, bezel and buttons, not only its display. A ciqkit
   // from before it refuses the flag as a usage error (exit 2): then the plain peek, and that ciqkit path
-  // is not asked again until the setting names another one. Remembered only when the plain peek is NOT
-  // refused too: then --watch was the difference, and not some other argument (a device like "-x").
+  // is not asked again for WATCH_RETRY_MS, or until the setting names another one (an upgrade in place
+  // keeps the path). Remembered only when the plain peek is NOT refused too: then --watch was the
+  // difference, and not some other argument (a device like "-x").
   let refusedWatch = null;
   async function peekRun() {
     const device = String(api.settings().device ?? "").trim();
     const args = ["sim", "peek", "--out", frameFile, ...(device ? ["--device", device] : [])];
     const b = bin();
-    if (refusedWatch !== b) {
+    if (refusedWatch?.bin !== b || now() - refusedWatch.at >= WATCH_RETRY_MS) {
       const r = await call(b, [...args, "--watch"]);
       if (r.code !== 2) return r;
       const plain = await call(b, args);
-      if (plain.code !== 2) refusedWatch = b;
+      if (plain.code !== 2) refusedWatch = { bin: b, at: now() };
       return plain;
     }
     return call(b, args);

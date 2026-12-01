@@ -378,3 +378,23 @@ test("a running job without a label is still named, as \"a job\"; time comes fro
   assert.deepEqual(tileLines({ peek: null, status: { ok: true, jobs: [{ state: "running", started: 1000 }] }, now: 1_000_000 + 1000 * 1000 })[0],
     { text: "Running: a job · 17 min" });
 });
+
+test("fix: a ciqkit upgraded in place (same path) gets asked for --watch again after a while", async () => {
+  const { api, reg, dir } = fakeApi({ ciqkit: "/venv/bin/ciqkit" });
+  let t = 1_000_000, upgraded = false;
+  const peeks = [];
+  activate(api, { now: () => t, run: async (bin, args) => {
+    if (args[1] !== "peek") return { code: 0, stdout: JSON.stringify({ ok: true, running: false, jobs: [] }) };
+    peeks.push(args.includes("--watch"));
+    if (args.includes("--watch") && !upgraded) return { code: 2, stdout: "", stderr: "error: unrecognized arguments: --watch" };
+    writeFileSync(join(dir, "frame.png"), Buffer.from([1]));
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  } });
+  await reg.tile.read();
+  upgraded = true;
+  t += 10 * 60_000;
+  await reg.tile.read();
+  t += 21 * 60_000;
+  await reg.tile.read();
+  assert.deepEqual(peeks, [true, false, false, true], "plain for a while, then --watch again");
+});
