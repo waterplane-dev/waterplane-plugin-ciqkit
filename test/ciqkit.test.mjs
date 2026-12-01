@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND } from "../ciqkit.mjs";
+import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure } from "../ciqkit.mjs";
 import { activate, ACTIONS } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
@@ -266,6 +266,49 @@ test("pin: a read with a picture sets the found status and carries capturedAt on
   const r = await reg.tile.read();
   assert.deepEqual(r, { lines: [], frame: { mime: "image/png", bytes: new Uint8Array([1]) } }, "status timed out: no queue line, no note");
   assert.deepEqual(s, { tone: "ok", text: "Working: ciqkit found." });
+});
+
+test("fix: execFile's synchronous throws (a path under a file, a script with no shebang) are runs that never ran, not rejections", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ciq-"));
+  const file = join(dir, "plain");
+  writeFileSync(file, "x");
+  const noShebang = join(dir, "noshebang");
+  writeFileSync(noShebang, "echo hi\n", { mode: 0o755 });
+  const real = makeRun();
+  assert.equal((await real(join(file, "ciqkit"), [])).code, "EACCES", "a path under a regular file (ENOTDIR)");
+  // macOS refuses it (ENOEXEC); libuv on Linux runs it through /bin/sh instead.
+  if (process.platform === "darwin") assert.equal((await real(noShebang, [])).code, "EACCES", "an executable script with no shebang (ENOEXEC)");
+  assert.equal((await real(undefined, [])).code, "ERROR", "any other synchronous throw");
+  const { api, reg, s } = fakeApi({ ciqkit: join(file, "ciqkit") });
+  activate(api, { run: real });
+  const r = await reg.tile.read();
+  assert.equal(r.note, NOT_RUNNABLE);
+  assert.deepEqual(s, { tone: "bad", text: NOT_RUNNABLE });
+  assert.deepEqual(await reg.action({ action: "pause15" }), { ok: false, message: NOT_RUNNABLE });
+});
+
+test("makeRun: a real exit status is the number, a real timeout is TIMEOUT, a spawned child's stdout is kept", async () => {
+  const real = makeRun();
+  const node = process.execPath;
+  for (const n of [1, 2, 75]) assert.equal((await real(node, ["-e", `process.exit(${n})`])).code, n, `exit ${n}`);
+  const ok = await real(node, ["-e", "console.log('hi')"]);
+  assert.equal(ok.code, 0);
+  assert.equal(ok.stdout.trim(), "hi");
+  const refused = await real(node, ["-e", "console.error('no'); process.exit(3)"]);
+  assert.equal(refused.code, 3);
+  assert.equal(refused.stderr.trim(), "no", "stderr of a non-zero exit is kept");
+  const slow = await real(node, ["-e", "setTimeout(() => {}, 10000)"], { timeoutMs: 100 });
+  assert.equal(slow.code, "TIMEOUT", "a per-call timeout kills the child");
+  assert.equal((await makeRun({ timeoutMs: 100 })(node, ["-e", "setTimeout(() => {}, 10000)"])).code, "TIMEOUT", "the factory's timeout too");
+});
+
+test("runFailure: one answer per kind of run that never reached an exit", () => {
+  assert.deepEqual(runFailure({ code: "ENOENT" }), { found: false, message: NOT_FOUND });
+  assert.deepEqual(runFailure({ code: "EACCES" }), { found: false, message: NOT_RUNNABLE });
+  assert.deepEqual(runFailure({ code: "TIMEOUT" }), { found: true, message: "ciqkit did not answer in time." });
+  assert.deepEqual(runFailure({ code: "TIMEOUT" }, { timeout: "slow" }), { found: true, message: "slow" });
+  assert.deepEqual(runFailure({ code: "ERROR" }), { found: true, message: null }, "it started: ciqkit is found, and the command reads what it printed");
+  for (const run of [{ code: 0 }, { code: 1 }, { code: 2 }, null, undefined]) assert.equal(runFailure(run), null, JSON.stringify(run));
 });
 
 test("fix: a ciqkit path that exists but cannot be run is named, on the tile, the status line and the buttons", async () => {

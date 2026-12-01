@@ -14,23 +14,31 @@ export const TIMEOUT_MS = 8000;
 export const QUIT_TIMEOUT_MS = 80_000;
 export const MAX_STDOUT = 256 * 1024;
 export const NOT_FOUND = "ciqkit not found — set its full path in this plugin's settings.";
-/** The path names something that is not a program (a folder, a file without the x bit): EACCES. */
+/** The path names something that is not a program (a folder, a file without the x bit, a path under a file, a script with no shebang): EACCES, ENOTDIR, ENOEXEC. */
 export const NOT_RUNNABLE = "ciqkit cannot be run from that path — set the full path of the ciqkit program in this plugin's settings.";
 
 /**
- * Runs a program with no shell. Resolves {code, stdout, stderr}; code is the
- * exit status, or "ENOENT" / "EACCES" / "TIMEOUT" / "ERROR" when it never ran to an exit.
+ * Runs a program with no shell. Resolves {code, stdout, stderr}; code is the exit status, or
+ * "ENOENT" / "EACCES" / "TIMEOUT" / "ERROR" when it never ran to an exit ("EACCES" also stands for
+ * ENOTDIR and ENOEXEC: not a program). It never rejects: execFile throws synchronously for some bad
+ * paths, and that is one more run that never reached an exit.
  * A call may pass its own `{ timeoutMs }`.
  */
 export function makeRun({ timeoutMs = TIMEOUT_MS } = {}) {
   return (bin, args, { timeoutMs: callMs = timeoutMs } = {}) => new Promise((resolve) => {
-    execFile(bin, args, { timeout: callMs, maxBuffer: MAX_STDOUT, windowsHide: true }, (err, stdout, stderr) => {
-      if (!err) return resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) });
-      const code = err.code === "ENOENT" || err.code === "EACCES" ? err.code
-        : err.killed || err.signal ? "TIMEOUT"
-        : typeof err.code === "number" ? err.code : "ERROR";
-      resolve({ code, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-    });
+    // a path that is there but is not a program (EACCES, ENOTDIR, ENOEXEC) all run as "EACCES"
+    const codeOf = (err) => err.code === "ENOENT" ? "ENOENT"
+      : ["EACCES", "ENOTDIR", "ENOEXEC"].includes(err.code) ? "EACCES"
+      : err.killed || err.signal ? "TIMEOUT"
+      : typeof err.code === "number" ? err.code : "ERROR";
+    try {
+      execFile(bin, args, { timeout: callMs, maxBuffer: MAX_STDOUT, windowsHide: true }, (err, stdout, stderr) => {
+        if (!err) return resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) });
+        resolve({ code: codeOf(err), stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+      });
+    } catch (err) {
+      resolve({ code: codeOf(err), stdout: "", stderr: "" });
+    }
   });
 }
 
