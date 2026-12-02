@@ -25,12 +25,25 @@ test("the manifest declares five global actions, the two closes with a two-tap c
   assert.deepEqual(manifest.actions.map((a) => [a.id, a.scope]),
     [["pause15", "global"], ["pauseIndef", "global"], ["resume", "global"], ["close", "global"], ["forceClose", "global"]]);
   const by = Object.fromEntries(manifest.actions.map((a) => [a.id, a]));
-  assert.equal(by.close.label, "Close the simulator");
-  assert.equal(by.close.confirm, "Close the Garmin simulator? A running job is refused unless you tap Force close.");
-  assert.equal(by.forceClose.label, "Force close");
-  assert.equal(by.forceClose.confirm, "Cancel every queued job and close the simulator?");
+  assert.ok(by.close.confirm, "close asks for a second tap");
+  assert.ok(by.forceClose.confirm, "force close asks for a second tap");
   assert.equal(by.resume.confirm, undefined, "pause and resume stay one tap");
   assert.equal(manifest.answers, undefined);
+});
+
+// The manifest holds the button wording; other text that names a button is checked against it, not copied.
+test("text that names the Force close button uses the manifest's label", async () => {
+  const { quitAnswer } = await import(pathToFileURL(join(REPO, "ciqkit.mjs")).href);
+  const label = manifest.actions.find((a) => a.id === "forceClose").label;
+  const busy = { code: 75, stdout: JSON.stringify({ ok: false, code: "in_use", jobs: [{ id: "1" }] }) };
+  assert.ok(manifest.actions.find((a) => a.id === "close").confirm.includes(label), "the close confirm");
+  assert.ok(quitAnswer(busy).message.includes(`Tap ${label} `), "a refused close");
+  assert.ok(quitAnswer(busy, { force: true }).message.includes(`Try ${label} `), "a refused force close");
+});
+
+test("the README names every button by its manifest label", () => {
+  const readme = readFileSync(join(REPO, "README.md"), "utf8");
+  for (const a of manifest.actions) assert.ok(readme.includes(`**${a.label}**`), a.label);
 });
 
 test("the manifest's actions and the host's ACTIONS table name the same buttons, in the same order", async () => {
