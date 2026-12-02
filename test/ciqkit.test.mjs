@@ -46,6 +46,17 @@ test("no picture: no idle line, the note already says the simulator is not runni
   assert.deepEqual(tileLines({ peek: null, status: { ok: true, running: false, jobs: [] }, framed: false }), []);
 });
 
+test("the loaded watch heads the lines, only with a picture", () => {
+  const status = { ok: true, running: true, jobs: [{ id: "j1", label: "nav", app: "boulder", state: "running", running_s: 120 }] };
+  assert.deepEqual(tileLines({ peek: { device_name: "Approach S62" }, status }),
+    [{ text: "Approach S62" }, { text: "Running: nav (boulder) · 2 min" }, { text: "Nothing queued", tone: "dim" }]);
+  assert.deepEqual(tileLines({ peek: { device_name: "Approach S62" }, status, framed: false }).map((l) => l.text),
+    ["Running: nav (boulder) · 2 min", "Nothing queued"]);
+  // An older ciqkit sends no name: no line, never a guess.
+  assert.deepEqual(tileLines({ peek: { device_name: null }, status: { ok: true, running: false, jobs: [] } }),
+    [{ text: "Simulator queue idle", tone: "dim" }]);
+});
+
 test("a running job, a queue, a hold and a stale picture", () => {
   const status = { ok: true, running: true, jobs: [
     { state: "running", label: "watch-tests", app: "Pulse", running_s: 240 },

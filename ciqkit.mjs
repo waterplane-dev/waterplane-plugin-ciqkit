@@ -236,6 +236,10 @@ export function queueTrouble(run) {
  */
 export function tileLines({ peek, status, queueNote = null, framed = true, now = Date.now() }) {
   const out = [];
+  // The watch the simulator has loaded, as its window title names it (ciqkit's peek `device_name`).
+  // Only with a picture: without one the name may be a closed simulator's.
+  const model = typeof peek?.device_name === "string" ? peek.device_name.trim().slice(0, 60) : "";
+  if (model && framed) out.push({ text: model });
   const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
   const candidates = runningJobs({ peek, status });
   const rj = candidates.find((j) => j.label !== undefined) ?? candidates[0];
