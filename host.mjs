@@ -15,7 +15,7 @@
  *
  * Only one file is kept: `<dataDir>/frame.png`, overwritten on each read.
  *
- * @typedef {import("/Users/johannes/dev/usmc/packages/shared/dist/plugin.js").HostPluginApi} HostPluginApi
+ * @typedef {import("../usmc/packages/shared/dist/plugin.js").HostPluginApi} HostPluginApi
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
