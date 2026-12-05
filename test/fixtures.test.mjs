@@ -15,7 +15,8 @@ test("every flag the plugin passes is one the recorded ciqkit accepts", () => {
   const used = [
     ["sim peek", peekArgv("f.png", "dev", { watch: true })],
     ["sim status", STATUS_ARGV],
-    ...Object.values(ACTIONS).map(({ argv }) => [argv[0] === "sim" ? argv.slice(0, 2).join(" ") : argv[0], argv]),
+    ...Object.values(ACTIONS).map(({ argv, argvFor }) => argv ?? argvFor({ customPause: "14:30" }))
+      .map((argv) => [argv[0] === "sim" ? argv.slice(0, 2).join(" ") : argv[0], argv]),
   ];
   for (const [cmd, argv] of used) {
     for (const f of argv.filter((a) => a.startsWith("--"))) assert.ok(flags[cmd]?.includes(f), `${cmd} ${f}`);

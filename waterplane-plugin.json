@@ -3,12 +3,12 @@
   "name": "Garmin simulator",
   "version": "1.0.0",
   "apiVersion": "2.13",
-  "description": "A picture tile on a repo's card on Home, switched on per repo, showing the Garmin Connect IQ simulator's screen (read through ciqkit sim peek, which never raises a window or starts anything), what it is running and which session submitted it, what is queued, and buttons to pause, resume or close the simulator.",
-  "summary": "Shows the Garmin simulator's watch screen on the phone, with pause, resume and close buttons.",
+  "description": "A picture tile on a repo's card on Home, switched on per repo, showing the Garmin Connect IQ simulator's screen (read through ciqkit sim peek, which never raises a window or starts anything), what it is running and which session submitted it, what is queued, and the same buttons as ciqkit's desktop control panel: pause for 5, 15 or 60 minutes, a custom time or until resumed, extend a pause, resume, stop, close.",
+  "summary": "Shows the Garmin simulator's watch screen on the phone, with the control panel's pause, resume, stop and close buttons.",
   "places": [
-    "Repo card on Home: a Garmin simulator tile with pause, resume and close",
+    "Repo card on Home: a Garmin simulator tile with pause, resume, stop and close",
     "Repo ⋯ › set up this repo › Simulators: show it on that repo's card",
-    "Settings: the ciqkit program and an optional watch model"
+    "Settings: the ciqkit program, an optional watch model and the custom pause"
   ],
   "settings": [
     {
@@ -26,40 +26,89 @@
       "note": "Optional. The watch model to crop the picture for. Empty = ciqkit's own default.",
       "default": "",
       "placeholder": "venu3"
+    },
+    {
+      "kind": "text",
+      "key": "customPause",
+      "label": "Custom pause",
+      "note": "What Pause for the custom time pauses for: a length like 20m, 1h30m or 90s, or a desktop clock time like 14:30.",
+      "default": "30m",
+      "placeholder": "20m, 1h30m or 14:30"
     }
   ],
   "actions": [
     {
+      "id": "pause5",
+      "label": "Pause 5 min",
+      "note": "Stops all simulator driving for 5 minutes so you can use the computer.",
+      "scope": "global",
+      "icon": "pause"
+    },
+    {
       "id": "pause15",
       "label": "Pause 15 min",
       "note": "Stops all simulator driving for 15 minutes so you can use the computer.",
-      "scope": "global"
+      "scope": "global",
+      "icon": "pause"
+    },
+    {
+      "id": "pause60",
+      "label": "Pause 1 hour",
+      "note": "Stops all simulator driving for an hour.",
+      "scope": "global",
+      "icon": "pause"
     },
     {
       "id": "pauseIndef",
       "label": "Pause until I resume",
       "note": "Stops all simulator driving until you tap Resume.",
-      "scope": "global"
+      "scope": "global",
+      "icon": "pause"
+    },
+    {
+      "id": "pauseCustom",
+      "label": "Pause for the custom time",
+      "note": "Pauses for the time in Settings › Custom pause (30 minutes unless you change it).",
+      "scope": "global",
+      "icon": "timer"
+    },
+    {
+      "id": "extend5",
+      "label": "+5 min",
+      "note": "Adds 5 minutes to a timed pause.",
+      "scope": "global",
+      "icon": "add-time"
     },
     {
       "id": "resume",
       "label": "Resume",
       "note": "Lifts a pause.",
-      "scope": "global"
+      "scope": "global",
+      "icon": "run"
+    },
+    {
+      "id": "stop",
+      "label": "Stop simulator",
+      "note": "Cancels every simulator job and keeps the simulator off until you tap Resume.",
+      "scope": "global",
+      "confirm": "Stop the simulator? Every job is cancelled and it stays off until you tap Resume.",
+      "icon": "stop"
     },
     {
       "id": "close",
       "label": "Close the simulator",
       "note": "Closes the simulator app (ciqkit sim quit). Refused while a job is using it, unless paused.",
       "scope": "global",
-      "confirm": "Close the Garmin simulator? A running job is refused unless you tap Force close."
+      "confirm": "Close the Garmin simulator? A running job is refused unless you tap Force close.",
+      "icon": "close"
     },
     {
       "id": "forceClose",
       "label": "Force close",
       "note": "Cancels every queued and running simulator job, then closes the simulator.",
       "scope": "global",
-      "confirm": "Cancel every queued job and close the simulator?"
+      "confirm": "Cancel every queued job and close the simulator?",
+      "icon": "force-close"
     }
   ]
 }

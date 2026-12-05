@@ -21,13 +21,13 @@ test("apiVersion stays 2.13 so the plugin still loads on a 2.13 or 2.14 host (2.
   assert.equal(manifest.apiVersion, "2.13");
 });
 
-test("the manifest declares five global actions, the two closes with a two-tap confirm, and no answers", () => {
-  assert.deepEqual(manifest.actions.map((a) => [a.id, a.scope]),
-    [["pause15", "global"], ["pauseIndef", "global"], ["resume", "global"], ["close", "global"], ["forceClose", "global"]]);
+test("the manifest declares the desktop panel's buttons, all global, stop and the closes with a two-tap confirm, and no answers", () => {
+  assert.deepEqual(manifest.actions.map((a) => a.id), ["pause5", "pause15", "pause60", "pauseIndef", "pauseCustom", "extend5", "resume", "stop", "close", "forceClose"]);
+  assert.ok(manifest.actions.every((a) => a.scope === "global"));
   const by = Object.fromEntries(manifest.actions.map((a) => [a.id, a]));
-  assert.ok(by.close.confirm, "close asks for a second tap");
-  assert.ok(by.forceClose.confirm, "force close asks for a second tap");
-  assert.equal(by.resume.confirm, undefined, "pause and resume stay one tap");
+  assert.deepEqual(manifest.actions.filter((a) => a.confirm).map((a) => a.id), ["stop", "close", "forceClose"],
+    "every pause, +5 min and resume stay one tap: they are what you need fast");
+  assert.equal(by.resume.confirm, undefined);
   assert.equal(manifest.answers, undefined);
 });
 
@@ -51,7 +51,7 @@ test("the manifest's actions and the host's ACTIONS table name the same buttons,
   assert.deepEqual(manifest.actions.map((a) => a.id), Object.keys(ACTIONS));
 });
 
-test("activate() registers a tile with the five actions, an action handler, and nothing an agent can call", async () => {
+test("activate() registers a tile with every action, an action handler, and nothing an agent can call", async () => {
   const { activate } = await import(pathToFileURL(join(REPO, "host.mjs")).href);
   const calls = { tile: [], on: [], other: [] };
   const api = new Proxy({
@@ -62,7 +62,7 @@ test("activate() registers a tile with the five actions, an action handler, and 
   activate(api);
   assert.equal(calls.tile.length, 1);
   assert.equal(calls.tile[0].title, "Garmin simulator");
-  assert.deepEqual(calls.tile[0].actions, ["pause15", "pauseIndef", "resume", "close", "forceClose"]);
+  assert.deepEqual(calls.tile[0].actions, ["pause5", "pause15", "pause60", "pauseIndef", "pauseCustom", "extend5", "resume", "stop", "close", "forceClose"]);
   assert.deepEqual(calls.on.map((x) => x[0]), ["action"]);
   assert.deepEqual(calls.other, []);
 });
