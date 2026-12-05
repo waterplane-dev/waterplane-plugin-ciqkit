@@ -3,23 +3,26 @@
  * phone view showing the Connect IQ simulator's screen, read through
  * `ciqkit sim peek` (which never raises a window or launches anything).
  *
- * The buttons — three holds (pause 15 min, pause until resumed, resume) and
- * two closes (`ciqkit sim quit`, `sim quit --force`) — are a person's taps
+ * The buttons — the desktop control panel's (`ciqkit panel`): pause 5 / 15 /
+ * 60 min, a custom time or until resumed, +5 min, resume, stop — and two
+ * closes (`ciqkit sim quit`, `sim quit --force`) — are a person's taps
  * ONLY: they are handled in `api.on("action")` and nowhere else. They are
  * deliberately NOT `api.handle` methods, routes or hook handlers, and the
  * manifest declares no `answers`, so no agent can pause, resume or close the
- * simulator through this plugin. The closes ask for two taps (`confirm`, API 2.15).
+ * simulator through this plugin. Stop and the closes ask for two taps (`confirm`, API 2.15).
  *
  * A reading names the running job's submitter (`client_pid`) as `users` (2.15),
  * so waterplane can say which session holds the simulator.
  *
- * Only one file is kept: `<dataDir>/frame.png`, overwritten on each read.
+ * One file is kept: `<dataDir>/frame.png`, overwritten on each read. The tile's `history()` (2.18,
+ * `ciqkit sim peek-history`, ciqkit cf0744c) writes its frames into a `<dataDir>/hist-*` folder that exists
+ * only for the length of one call (removed in a finally; leftovers of a crashed call are swept at activate).
  *
  * @typedef {import("../usmc/packages/shared/dist/plugin.js").HostPluginApi} HostPluginApi
  */
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quitAnswer, holdAnswer, runFailure, queueTrouble, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
+import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, historyFrames, HISTORY_MAX, jobUsers, parallelBrief, quitAnswer, holdAnswer, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
 
 /**
  * Every button, in one place: the ciqkit argv it runs, its timeout, and how its answer reads. The
@@ -28,15 +31,31 @@ import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, jobUsers, quit
  * [--force]` (ciqkit 945c27f), which never starts a broker or the simulator.
  */
 export const ACTIONS = {
+  pause5: { argv: ["hold", "5m", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused for 5 minutes.") },
   pause15: { argv: ["hold", "15m", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused for 15 minutes.") },
+  pause60: { argv: ["hold", "1h", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused for an hour.") },
   pauseIndef: { argv: ["hold", "--indefinite", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused until you resume.") },
+  // The one button whose argv comes from a setting: the plugin API has no text input on a tap.
+  pauseCustom: { argvFor: (settings) => customPauseArgv(settings.customPause), invalid: CUSTOM_PAUSE_BAD,
+    answer: (r) => holdAnswer(r, "Paused for the custom time.") },
+  extend5: { argv: ["hold", "--extend", "5m"], answer: (r) => holdAnswer(r, "Added 5 minutes.") },
   resume: { argv: ["resume"], answer: (r) => holdAnswer(r, "Resumed.") },
+  stop: { argv: ["hold", "--stop", "--reason", "stopped from the phone"], answer: (r) => holdAnswer(r, "Stopped: jobs cancelled, the simulator stays off until you resume.") },
   close: { argv: ["sim", "quit"], timeoutMs: QUIT_TIMEOUT_MS, answer: (r) => quitAnswer(r) },
   forceClose: { argv: ["sim", "quit", "--force"], timeoutMs: QUIT_TIMEOUT_MS, answer: (r) => quitAnswer(r, { force: true }) },
 };
 
 /** How long a ciqkit path that refused `--watch` is not asked again: ciqkit is often upgraded in place. */
 export const WATCH_RETRY_MS = 30 * 60_000;
+
+/** The `ciqkit sim peek-history` argv: the one place it is built. `crop` is "watch" or "display". */
+export function historyArgv(sinceMs, outDir, device, crop = "watch") {
+  return ["sim", "peek-history", "--since", String(Math.max(0, Number(sinceMs) || 0) / 1000), "--out-dir", outDir,
+    "--crop", crop, "--max", String(HISTORY_MAX), ...(device ? ["--device", device] : [])];
+}
+
+/** The history call's timeout: inside the 10 s the core gives `history()`. */
+export const HISTORY_TIMEOUT_MS = 8000;
 
 /** The `ciqkit sim status` argv, the queue read beside each peek. */
 export const STATUS_ARGV = ["sim", "status", "--json"];
@@ -80,6 +99,46 @@ export function activate(api, opts = {}) {
     return call(b, peekArgv(frameFile, device));
   }
 
+  // `history()` (2.18): `sim peek-history` into a folder that lives for one call. Exit 2 is either
+  // `--crop watch` refused (then display) or a ciqkit without the subcommand (then []): that path is not
+  // asked again for WATCH_RETRY_MS, or until the setting changes — same rule as `--watch`.
+  let noHistory = null, cropRefused = null;
+  const remembered = (m, b) => m?.bin === b && now() - m.at < WATCH_RETRY_MS;
+  async function history(since) {
+    const b = bin();
+    if (remembered(noHistory, b)) return [];
+    const device = String(api.settings().device ?? "").trim();
+    let dir;
+    try {
+      dir = await mkdtemp(join(api.dataDir, "hist-"));
+      let crop = remembered(cropRefused, b) ? "display" : "watch";
+      let r = await call(b, historyArgv(since, dir, device, crop), { timeoutMs: HISTORY_TIMEOUT_MS });
+      if (r.code === 2 && crop === "watch") {
+        crop = "display";
+        r = await call(b, historyArgv(since, dir, device, crop), { timeoutMs: HISTORY_TIMEOUT_MS });
+        if (r.code !== 2) cropRefused = { bin: b, at: now() };
+      }
+      if (r.code === 2) { noHistory = { bin: b, at: now() }; return []; }
+      if (r.code !== 0) return [];
+      const frames = [];
+      for (const f of historyFrames(parseJsonLine(r.stdout))) {
+        try {
+          const bytes = new Uint8Array(await readFile(f.file));
+          if (bytes.length) frames.push({ mime: "image/png", bytes, capturedAt: f.capturedAt, ...(f.label ? { label: f.label } : {}) });
+        } catch { /* a file ciqkit named but is gone: skip it */ }
+      }
+      return frames;
+    } catch {
+      return [];
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // A crashed call's leftovers (a killed host mid-history()): nothing else writes `hist-*` here.
+  readdir(api.dataDir).then((names) => Promise.all(names.filter((n) => n.startsWith("hist-"))
+    .map((n) => rm(join(api.dataDir, n), { recursive: true, force: true })))).catch(() => {});
+
   async function read() {
     const [pr, sr] = await Promise.all([peekRun(), call(bin(), STATUS_ARGV)]);
     const missing = [pr, sr].map((r) => runFailure(r)).find((f) => f && !f.found);
@@ -95,6 +154,8 @@ export function activate(api, opts = {}) {
     }
     const lines = tileLines({ peek, status, queueNote: queueTrouble(sr), framed: !!frame });
     const users = jobUsers({ peek, status });
+    const par = parallelBrief(status);
+    if (par) api.setStatus({ tone: "ok", text: `Working: ciqkit found. ${par}` });
     const extra = users.length ? { users } : {};
     if (frame) return { lines, frame, ...extra };
     return { lines, frame: null, note: peekNote(peek, pr), ...extra };
@@ -103,9 +164,11 @@ export function activate(api, opts = {}) {
   api.on("action", async (e) => {
     const a = Object.hasOwn(ACTIONS, e.action) ? ACTIONS[e.action] : null;
     if (!a) return { ok: false, message: "That button is not known." };
-    return a.answer(await call(bin(), a.argv, a.timeoutMs ? { timeoutMs: a.timeoutMs } : undefined));
+    const argv = a.argvFor ? a.argvFor(api.settings()) : a.argv;
+    if (!argv) return { ok: false, message: a.invalid };
+    return a.answer(await call(bin(), argv, a.timeoutMs ? { timeoutMs: a.timeoutMs } : undefined));
   });
 
-  api.tile({ title: "Garmin simulator", actions: Object.keys(ACTIONS), read });
+  api.tile({ title: "Garmin simulator", actions: Object.keys(ACTIONS), read, history });
   api.setStatus({ tone: "ok", text: "Ready: the tile checks for ciqkit when it first shows." });
 }

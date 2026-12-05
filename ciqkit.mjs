@@ -77,6 +77,25 @@ export function parseJsonLine(text) {
   return null;
 }
 
+/** Most frames one `history()` answer may hold (the core asks again from the newest when it got a full 30). */
+export const HISTORY_MAX = 30;
+
+/**
+ * `sim peek-history`'s one JSON line as `[{file, capturedAt (ms), label}]`, oldest first, at most
+ * HISTORY_MAX: a frame needs a file name and a captured_at; the label is ciqkit's, else the job id, ≤ 80 chars.
+ */
+export function historyFrames(json) {
+  if (!json || json.ok === false || !Array.isArray(json.frames)) return [];
+  const out = [];
+  for (const f of json.frames) {
+    const at = capturedMs(f?.captured_at);
+    if (!f || typeof f.file !== "string" || !f.file || !at) continue;
+    const label = String(f.label || f.job || "").trim().slice(0, 80);
+    out.push({ file: f.file, capturedAt: at, ...(label ? { label } : {}) });
+  }
+  return out.sort((a, b) => a.capturedAt - b.capturedAt).slice(-HISTORY_MAX);
+}
+
 /** 45 s, 4 min, 2 h 5 min — compact. */
 export function fmtDuration(seconds) {
   const s = Math.max(0, Math.round(Number(seconds) || 0));
@@ -146,7 +165,61 @@ export function runningJobs({ peek, status }) {
  */
 export function jobUsers({ peek, status }) {
   const pid = runningJobs({ peek, status }).map((j) => j.client_pid).find((p) => Number.isInteger(p) && p > 1);
-  return pid ? [{ pid }] : [];
+  const out = pid ? [{ pid }] : [];
+  // Busy build and headless lanes (newer ciqkit): their submitters use the machine too. Deduped.
+  for (const l of lanesOf(status)) {
+    if (l.kind === "simulator" || l.state !== "running") continue;
+    const p = l.client_pid;
+    if (Number.isInteger(p) && p > 1 && !out.some((u) => u.pid === p)) out.push({ pid: p });
+  }
+  return out;
+}
+
+/** status's `lanes` (ciqkit's parallel work), objects only; [] for an older ciqkit that has none. */
+export function lanesOf(status) {
+  return Array.isArray(status?.lanes) ? status.lanes.filter((l) => l && typeof l === "object" && !Array.isArray(l)) : [];
+}
+
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/**
+ * The parallel-work parts, shortest first: "2 builds (1 waiting)", "tests @wp-peer 40s". Empty when no
+ * lane besides the simulator is busy or queued, so an older ciqkit (no lanes) adds nothing.
+ */
+export function parallelParts(status) {
+  const lanes = lanesOf(status);
+  const builds = lanes.filter((l) => l.kind === "build" && l.state === "running").length;
+  const waiting = lanes.filter((l) => l.kind === "build" && l.state === "queued")
+    .reduce((n, l) => n + (Number.isInteger(l.queued) && l.queued > 0 ? l.queued : 1), 0);
+  const parts = [];
+  if (builds) parts.push(`${plural(builds, "build")}${waiting ? ` (${waiting} waiting)` : ""}`);
+  else if (waiting) parts.push(`${plural(waiting, "build")} waiting`);
+  for (const l of lanes) {
+    if (l.kind !== "headless" || l.state !== "running") continue;
+    const name = String(l.label ?? "tests").slice(0, 20);
+    const where = l.where && l.where !== "local" ? ` @${String(l.where).slice(0, 20)}` : "";
+    const secs = Number(l.running_s);
+    parts.push(`${name}${where}${l.running_s != null && Number.isFinite(secs) ? ` ${fmtDuration(secs)}` : ""}`);
+  }
+  return parts;
+}
+
+/** The totals line ("done 12 jobs · 3m build in parallel · tests 5✓ 1✗"), or null when all are zero or absent. */
+export function totalsLine(status) {
+  const t = status?.totals;
+  if (!t || typeof t !== "object") return null;
+  const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+  const parts = [];
+  if (n(t.jobs_done)) parts.push(`done ${plural(n(t.jobs_done), "job")}`);
+  if (n(t.overlap_s) >= 1) parts.push(`${fmtDuration(n(t.overlap_s))} build in parallel`);
+  if (n(t.headless_passed) || n(t.headless_failed)) parts.push(`tests ${n(t.headless_passed)}\u2713 ${n(t.headless_failed)}\u2717`);
+  return parts.length ? parts.join(" \u00b7 ") : null;
+}
+
+/** The status-line sentence for parallel work ("Parallel: 2 builds (1 waiting) · tests @wp-peer 40s"), or "". */
+export function parallelBrief(status) {
+  const p = parallelParts(status);
+  return p.length ? `Parallel: ${p.join(" \u00b7 ")}` : "";
 }
 
 /**
@@ -190,6 +263,24 @@ export function quitAnswer(run, { force = false, now = Date.now() } = {}) {
  * The words for a hold button (`ciqkit hold …`, `ciqkit resume`): `done` on exit 0. A timeout may
  * still have applied the hold, so it says to look. Any other failure quotes ciqkit's last line.
  */
+/**
+ * The `ciqkit hold` argv for the Custom pause setting, or null when it is not one ciqkit takes: a length
+ * (`20m`, `1h30m`, `90s`, or a bare number of minutes, as the desktop panel reads it) or a desktop clock
+ * time (`14:30`, `--until`). Checked here, not left to ciqkit, so a value can never be read as a flag.
+ */
+export function customPauseArgv(value) {
+  const v = String(value ?? "").trim().toLowerCase().replace(/\s+/g, "");
+  let when;
+  if (/^\d{1,2}:\d{2}$/.test(v)) when = ["--until", v];
+  else if (/^\d+$/.test(v) && Number(v) > 0) when = [`${Number(v)}m`];
+  else if (/^(\d+h)?(\d+m)?(\d+s)?$/.test(v) && v !== "") when = [v];
+  else return null;
+  return ["hold", ...when, "--reason", "paused from the phone"];
+}
+
+/** The answer when Custom pause holds nothing ciqkit takes. */
+export const CUSTOM_PAUSE_BAD = "Set Settings › Custom pause to a length like 20m or 1h30m, or a time like 14:30.";
+
 export function holdAnswer(run, done) {
   const failed = runFailure(run, { timeout: "ciqkit did not answer in time; refresh the tile to see whether it took." });
   if (failed?.message) return { ok: false, message: failed.message };
@@ -246,7 +337,9 @@ export function tileLines({ peek, status, queueNote = null, framed = true, now =
   if (rj) {
     const secs = rj.running_s ?? (rj.started ? now / 1000 - Number(rj.started) : null);
     const what = jobName(rj);
-    out.push({ text: `Running: ${what}${secs != null && Number.isFinite(Number(secs)) ? ` · ${fmtDuration(secs)}` : ""}` });
+    const pr = rj.progress;
+    const prog = pr && Number.isInteger(pr.done) && Number.isInteger(pr.total) && pr.total > 0 ? ` \u00b7 ${pr.done}/${pr.total}` : "";
+    out.push({ text: `Running: ${what}${secs != null && Number.isFinite(Number(secs)) ? ` · ${fmtDuration(secs)}` : ""}${prog}` });
   }
   if (status && status.ok !== false) {
     // Without a picture the note already says the simulator is not running: "queue idle" would only repeat it.
@@ -258,6 +351,11 @@ export function tileLines({ peek, status, queueNote = null, framed = true, now =
   } else if (queueNote) out.push({ text: queueNote, tone: "dim" });
   const hl = holdLine(peek?.hold ?? status?.hold, now);
   if (hl) out.push(hl);
+  // Parallel work (ciqkit's `lanes`/`totals`); nothing for an older ciqkit that has neither.
+  const par = parallelParts(status);
+  if (par.length) out.push({ text: `parallel: ${par.join(" \u00b7 ")}`, tone: "dim" });
+  const tl = totalsLine(status);
+  if (tl) out.push({ text: tl, tone: "dim" });
   // No "picture from N s ago" line: the core shows the picture's age from `capturedAt` (`captured_at`).
   return out.slice(0, 6).map((l) => (l.tone ? l : { text: l.text }));
 }

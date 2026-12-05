@@ -1,10 +1,16 @@
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble } from "../ciqkit.mjs";
-import { activate, ACTIONS, WATCH_RETRY_MS } from "../host.mjs";
+
+// Every fixture dir lives under one root that is removed when the file's tests end:
+// per-test mkdtemp dirs in $TMPDIR were never cleaned up and piled into the thousands.
+const TMP_ROOT = mkdtempSync(join(tmpdir(), "ciq-"));
+after(() => rmSync(TMP_ROOT, { recursive: true, force: true }));
+const tmpDir = () => mkdtempSync(join(TMP_ROOT, "d-"));
+import { historyFrames, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD } from "../ciqkit.mjs";
+import { activate, ACTIONS, WATCH_RETRY_MS, historyArgv } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
 
@@ -86,7 +92,7 @@ test("a not-running peek with a recent crash says it crashed, as an age", () => 
 });
 
 function fakeApi(settings = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "ciq-"));
+  const dir = tmpDir();
   const s = { tone: null, text: "" };
   const reg = {};
   return { reg, s, dir, api: {
@@ -259,6 +265,34 @@ test("pin: a hold button's failure quotes ciqkit's last stderr line, then stdout
   assert.deepEqual(await reg.action({ action: "resume" }), { ok: false, message: "ciqkit could not do that." });
 });
 
+test("pin: the panel's other holds", () => {
+  assert.deepEqual(argvOf("pause5", "pause60", "extend5", "stop"), {
+    pause5: ["hold", "5m", "--reason", "paused from the phone"],
+    pause60: ["hold", "1h", "--reason", "paused from the phone"],
+    extend5: ["hold", "--extend", "5m"],
+    stop: ["hold", "--stop", "--reason", "stopped from the phone"],
+  });
+});
+
+test("custom pause: a length, bare minutes or a clock time; anything else never reaches ciqkit", async () => {
+  const R = ["--reason", "paused from the phone"];
+  assert.deepEqual(customPauseArgv("20m"), ["hold", "20m", ...R]);
+  assert.deepEqual(customPauseArgv(" 1H30M "), ["hold", "1h30m", ...R]);
+  assert.deepEqual(customPauseArgv("45"), ["hold", "45m", ...R]);
+  assert.deepEqual(customPauseArgv("14:30"), ["hold", "--until", "14:30", ...R]);
+  for (const bad of ["", "0", "--stop", "x", "10 minutes", "-5m", "1h; rm", null, undefined])
+    assert.equal(customPauseArgv(bad), null, String(bad));
+  const { api, reg } = fakeApi({ customPause: "nonsense" });
+  const seen = [];
+  activate(api, { run: async (b, a) => { seen.push(a); return { code: 0, stdout: "", stderr: "" }; } });
+  assert.deepEqual(await reg.action({ action: "pauseCustom" }), { ok: false, message: CUSTOM_PAUSE_BAD });
+  assert.deepEqual(seen, [], "a bad setting runs nothing");
+  const ok = fakeApi({ customPause: "1h" });
+  activate(ok.api, { run: async (b, a) => { seen.push(a); return { code: 0, stdout: "", stderr: "" }; } });
+  assert.deepEqual(await ok.reg.action({ action: "pauseCustom" }), { ok: true, message: "Paused for the custom time." });
+  assert.deepEqual(seen, [["hold", "1h", ...R]]);
+});
+
 test("pin: hold argv and the words of a done hold", async () => {
   assert.deepEqual(argvOf("pause15", "pauseIndef", "resume"), {
     pause15: ["hold", "15m", "--reason", "paused from the phone"],
@@ -291,7 +325,7 @@ test("pin: a read with a picture sets the found status and carries capturedAt on
 });
 
 test("fix: execFile's synchronous throws (a path under a file, a script with no shebang) are runs that never ran, not rejections", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ciq-"));
+  const dir = tmpDir();
   const file = join(dir, "plain");
   writeFileSync(file, "x");
   const noShebang = join(dir, "noshebang");
@@ -334,7 +368,7 @@ test("runFailure: one answer per kind of run that never reached an exit", () => 
 });
 
 test("fix: a ciqkit path that exists but cannot be run is named, on the tile, the status line and the buttons", async () => {
-  const notExec = join(mkdtempSync(join(tmpdir(), "ciq-")), "ciqkit");
+  const notExec = join(tmpDir(), "ciqkit");
   writeFileSync(notExec, "#!/bin/sh\n");
   const real = makeRun();
   assert.equal((await real(notExec, [])).code, "EACCES", "a file without the x bit");
@@ -471,4 +505,175 @@ test("fix: under half a second left is \"ending now\", never \"0 s left\"; the b
 test("a status that exits non-zero is unknown even when it printed an ok:true line", () => {
   assert.equal(queueTrouble({ code: 1, stdout: "{\"ok\":true,\"jobs\":[]}\n", stderr: "error: lost the broker\n" }), "Queue unknown: ciqkit said: error: lost the broker");
   assert.equal(queueTrouble({ code: 0, stdout: "{\"ok\":true,\"jobs\":[]}\n" }), null);
+});
+
+const LANE_STATUS = {
+  ok: true, running: true,
+  jobs: [{ state: "running", label: "watch-tests", running_s: 60, client_pid: 4242, progress: { done: 3, total: 7 } }],
+  lanes: [
+    { kind: "simulator", where: "local", label: "watch-tests", state: "running", client_pid: 4242, progress: { done: 3, total: 7 } },
+    { kind: "build", label: "build 1", state: "running", client_pid: 5001 },
+    { kind: "build", label: "build 2", state: "running", client_pid: 5002 },
+    { kind: "build", label: "builds waiting", queued: 1, state: "queued" },
+    { kind: "headless", where: "wp-peer", label: "tests", state: "running", running_s: 40, client_pid: 5003 },
+  ],
+  totals: { jobs_done: 12, overlap_s: 180, headless_done: 6, headless_passed: 5, headless_failed: 1 },
+};
+
+test("lanes: tile shows progress, a parallel line and a totals line", () => {
+  const t = tileLines({ peek: null, status: LANE_STATUS }).map((l) => l.text);
+  assert.equal(t[0], "Running: watch-tests · 1 min · 3/7");
+  assert.ok(t.includes("parallel: 2 builds (1 waiting) · tests @wp-peer 40 s"), t.join("|"));
+  assert.ok(t.includes("done 12 jobs · 3 min build in parallel · tests 5✓ 1✗"), t.join("|"));
+  assert.ok(t.length <= 6);
+});
+
+test("lanes: only waiting builds, zero totals, and no lanes at all", () => {
+  const waiting = { ok: true, jobs: [], running: false, lanes: [{ kind: "build", state: "queued", queued: 3 }], totals: { jobs_done: 0, overlap_s: 0 } };
+  const t = tileLines({ peek: null, status: waiting }).map((l) => l.text);
+  assert.ok(t.includes("parallel: 3 builds waiting"));
+  assert.equal(t.length, 2, "no totals line when every total is zero");
+  const old = { ok: true, running: false, jobs: [] };
+  assert.deepEqual(tileLines({ peek: null, status: old }), [{ text: "Simulator queue idle", tone: "dim" }]);
+  assert.equal(parallelBrief(old), "");
+  assert.equal(totalsLine(old), null);
+  assert.equal(parallelBrief({ lanes: [{ kind: "simulator", state: "running" }, { kind: "build", state: "idle" }] }), "");
+});
+
+test("lanes: users merge busy build and headless pids, deduped", () => {
+  assert.deepEqual(jobUsers({ peek: null, status: LANE_STATUS }), [{ pid: 4242 }, { pid: 5001 }, { pid: 5002 }, { pid: 5003 }]);
+  const dup = { ...LANE_STATUS, lanes: [...LANE_STATUS.lanes, { kind: "headless", state: "running", client_pid: 5001 }, { kind: "build", state: "idle", client_pid: 9999 }, { kind: "build", state: "running", client_pid: null }] };
+  assert.deepEqual(jobUsers({ peek: null, status: dup }).map((u) => u.pid), [4242, 5001, 5002, 5003]);
+});
+
+test("lanes: read() sets the status line and users", async () => {
+  const { api, reg, s, dir } = fakeApi({ ciqkit: "/x/ciqkit" });
+  const run = async (bin, args) => {
+    if (args[1] === "peek") { writeFileSync(join(dir, "frame.png"), Buffer.from([137, 80, 78, 71])); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return { code: 0, stdout: JSON.stringify(LANE_STATUS) };
+  };
+  activate(api, { run });
+  const r = await reg.tile.read();
+  assert.equal(s.text, "Working: ciqkit found. Parallel: 2 builds (1 waiting) · tests @wp-peer 40 s");
+  assert.equal(r.users.length, 4);
+});
+
+// ---- tile history (plugin API 2.18): `ciqkit sim peek-history` ----
+
+const histOut = (dir, frames) => frames.map((f, i) => {
+  const file = join(dir, `${i}.png`);
+  writeFileSync(file, Buffer.from([i + 1]));
+  return { file, ...f };
+});
+const histDirs = (dir) => readdirSync(dir).filter((n) => n.startsWith("hist-"));
+const outDirOf = (args) => args[args.indexOf("--out-dir") + 1];
+
+test("historyFrames: oldest first, label else job id, bad frames dropped, at most 30", () => {
+  const frames = historyFrames({ ok: true, frames: [
+    { file: "/a/1.png", captured_at: 1700000002.5, job: "j2", label: "" },
+    { file: "/a/0.png", captured_at: 1700000001, job: "j1", label: "unit tests" },
+    { file: "/a/2.png", captured_at: 0, job: "j3" },
+    { captured_at: 1700000020 },
+    { file: "/a/3.png", captured_at: 1700000030 },
+  ] });
+  assert.deepEqual(frames, [
+    { file: "/a/0.png", capturedAt: 1700000001000, label: "unit tests" },
+    { file: "/a/1.png", capturedAt: 1700000002500, label: "j2" },
+    { file: "/a/3.png", capturedAt: 1700000030000 },
+  ]);
+  const many = Array.from({ length: 40 }, (_, i) => ({ file: `/a/${i}.png`, captured_at: 1700000000 + i }));
+  assert.equal(historyFrames({ frames: many }).length, 30);
+  assert.deepEqual(historyFrames(null), []);
+  assert.deepEqual(historyFrames({ ok: false, frames: many }), []);
+  assert.equal(historyFrames({ frames: [{ file: "/x", captured_at: 1700000000, label: "x".repeat(200) }] })[0].label.length, 80);
+});
+
+test("history(): asks for frames since the given ms, as seconds, in its own folder; maps and orders them; removes the folder", async () => {
+  const { api, reg, dir } = fakeApi({ ciqkit: "/x/ciqkit", device: "venu3" });
+  const seen = [];
+  activate(api, { run: async (bin, args, opts) => {
+    seen.push({ bin, args, opts, existed: existsSync(outDirOf(args)) });
+    const files = histOut(outDirOf(args), [{ captured_at: 1700000002, job: "j9" }, { captured_at: 1700000001.25, job: "j9", label: "boot" }]);
+    return { code: 0, stdout: "noise\n" + JSON.stringify({ ok: true, frames: files }) };
+  } });
+  const frames = await reg.tile.history(1700000000500);
+  assert.deepEqual(seen[0].args.slice(0, 4), ["sim", "peek-history", "--since", "1700000000.5"]);
+  assert.ok(outDirOf(seen[0].args).startsWith(join(dir, "hist-")));
+  assert.ok(seen[0].existed, "the folder exists when ciqkit runs");
+  assert.deepEqual(seen[0].args.slice(-6), ["--crop", "watch", "--max", "30", "--device", "venu3"]);
+  assert.ok(seen[0].opts.timeoutMs < 10_000, "inside the core's 10 s");
+  assert.deepEqual(frames.map((f) => [f.mime, f.capturedAt, f.label, [...f.bytes]]), [
+    ["image/png", 1700000001250, "boot", [2]],
+    ["image/png", 1700000002000, "j9", [1]],
+  ]);
+  assert.deepEqual(histDirs(dir), [], "the folder is gone");
+  assert.equal(historyArgv(0, "/d", "").includes("--device"), false);
+});
+
+test("history(): the folder is removed also when the run throws, and a missing file is skipped", async () => {
+  const { api, reg, dir } = fakeApi();
+  activate(api, { run: async () => { throw new Error("boom"); } });
+  assert.deepEqual(await reg.tile.history(0), []);
+  assert.deepEqual(histDirs(dir), []);
+  const g = fakeApi();
+  activate(g.api, { run: async (b, args) => {
+    const files = histOut(outDirOf(args), [{ captured_at: 1700000005 }, { captured_at: 1700000006 }]);
+    rmSync(files[0].file);
+    return { code: 0, stdout: JSON.stringify({ ok: true, frames: files }) };
+  } });
+  assert.deepEqual((await g.reg.tile.history(0)).map((f) => f.capturedAt), [1700000006000]);
+  assert.deepEqual(histDirs(g.dir), []);
+});
+
+test("history(): no broker (frames []) and a broker error both answer []", async () => {
+  const a = fakeApi();
+  activate(a.api, { run: async () => ({ code: 0, stdout: JSON.stringify({ ok: true, frames: [] }) }) });
+  assert.deepEqual(await a.reg.tile.history(0), []);
+  const b = fakeApi();
+  activate(b.api, { run: async () => ({ code: 1, stdout: JSON.stringify({ ok: false, error: "x" }) }) });
+  assert.deepEqual(await b.reg.tile.history(0), []);
+  const c = fakeApi();
+  activate(c.api, { run: async () => ({ code: "ENOENT", stdout: "" }) });
+  assert.deepEqual(await c.reg.tile.history(0), []);
+  assert.deepEqual([a, b, c].flatMap((x) => histDirs(x.dir)), []);
+});
+
+test("history(): exit 2 on both crops means an old ciqkit: [], and the path is not asked again for WATCH_RETRY_MS", async () => {
+  const { api, reg, dir } = fakeApi({ ciqkit: "/old/ciqkit" });
+  let t = 1_000_000;
+  const asks = [];
+  activate(api, { now: () => t, run: async (bin, args) => { asks.push(args[args.indexOf("--crop") + 1]); return { code: 2, stdout: "", stderr: "invalid choice: 'peek-history'" }; } });
+  assert.deepEqual(await reg.tile.history(0), []);
+  assert.deepEqual(asks, ["watch", "display"]);
+  t += WATCH_RETRY_MS - 1;
+  assert.deepEqual(await reg.tile.history(0), []);
+  assert.equal(asks.length, 2, "not asked again inside the interval");
+  t += 1;
+  await reg.tile.history(0);
+  assert.equal(asks.length, 4, "asked again at it");
+  assert.deepEqual(histDirs(dir), []);
+});
+
+test("history(): --crop watch refused but display works: display is used, and remembered", async () => {
+  const { api, reg } = fakeApi();
+  const asks = [];
+  activate(api, { run: async (bin, args) => {
+    const crop = args[args.indexOf("--crop") + 1];
+    asks.push(crop);
+    if (crop === "watch") return { code: 2, stdout: "", stderr: "invalid choice" };
+    return { code: 0, stdout: JSON.stringify({ ok: true, frames: histOut(outDirOf(args), [{ captured_at: 1700000009 }]) }) };
+  } });
+  assert.equal((await reg.tile.history(0)).length, 1);
+  assert.equal((await reg.tile.history(0)).length, 1);
+  assert.deepEqual(asks, ["watch", "display", "display"]);
+});
+
+test("activate() sweeps hist-* leftovers from a crashed call, and nothing else", async () => {
+  const { api, dir } = fakeApi();
+  mkdirSync(join(dir, "hist-old")); writeFileSync(join(dir, "hist-old", "0.png"), "x");
+  writeFileSync(join(dir, "frame.png"), "x");
+  activate(api, { run: async () => ({ code: 0, stdout: "" }) });
+  for (let i = 0; i < 50 && histDirs(dir).length; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(histDirs(dir), []);
+  assert.ok(existsSync(join(dir, "frame.png")));
 });
