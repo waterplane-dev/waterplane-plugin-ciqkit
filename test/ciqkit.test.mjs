@@ -710,3 +710,31 @@ test("security: history() sends only files inside its own folder: not a path els
   assert.equal((await readPicture(outside)).length, 6, "without a folder (frame.png) any regular file reads");
 });
 
+test("overlapping reads share one ciqkit run; the next read runs again", async () => {
+  const { api, reg, dir } = fakeApi();
+  let peeks = 0;
+  activate(api, { run: async (b, args) => {
+    if (args[1] !== "peek") return { code: 0, stdout: JSON.stringify({ ok: true, running: false, jobs: [] }) };
+    peeks++;
+    await new Promise((r) => setTimeout(r, 20));
+    writeFileSync(join(dir, "frame.png"), Buffer.from([137, 80, 78, 71]));
+    return { code: 0, stdout: JSON.stringify({ ok: true }) };
+  } });
+  const [a, b] = await Promise.all([reg.tile.read(), reg.tile.read()]);
+  assert.equal(a, b);
+  assert.equal(peeks, 1);
+  await reg.tile.read();
+  assert.equal(peeks, 2);
+});
+
+test("a second tap of a button still running gets the first tap's answer, not a second ciqkit run", async () => {
+  const { api, reg } = fakeApi();
+  let runs = 0;
+  activate(api, { run: async () => { runs++; await new Promise((r) => setTimeout(r, 20)); return { code: 0, stdout: JSON.stringify({ ok: true, was_running: false }) }; } });
+  const [a, b] = await Promise.all([reg.action({ action: "forceClose" }), reg.action({ action: "forceClose" })]);
+  assert.deepEqual(a, b);
+  assert.equal(runs, 1);
+  await reg.action({ action: "forceClose" });
+  assert.equal(runs, 2);
+  assert.deepEqual(await reg.action({ action: "nope" }), { ok: false, message: "That button is not known." });
+});

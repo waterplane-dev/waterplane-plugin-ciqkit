@@ -153,7 +153,15 @@ export function activate(api, opts = {}) {
   readdir(api.dataDir).then((names) => Promise.all(names.filter((n) => n.startsWith("hist-"))
     .map((n) => rm(join(api.dataDir, n), { recursive: true, force: true })))).catch(() => {});
 
-  async function read() {
+  // Reads that overlap share one run: they would otherwise both write frame.png, and one could read
+  // the other's half-written picture.
+  let reading = null;
+  function read() {
+    reading ??= readOnce().finally(() => { reading = null; });
+    return reading;
+  }
+
+  async function readOnce() {
     const device = deviceSetting(api.settings().device);
     if (device === null) return { lines: [], frame: null, note: DEVICE_BAD };
     const [pr, sr] = await Promise.all([peekRun(device), call(bin(), STATUS_ARGV)]);
@@ -175,12 +183,19 @@ export function activate(api, opts = {}) {
     return { lines, frame: null, note: peekNote(peek, pr), ...extra };
   }
 
-  api.on("action", async (e) => {
-    const a = Object.hasOwn(ACTIONS, e.action) ? ACTIONS[e.action] : null;
-    if (!a) return { ok: false, message: "That button is not known." };
+  // A second tap of a button whose run is still going (a close waits up to 80 s) gets the first
+  // tap's answer instead of starting a second ciqkit.
+  const tapping = new Map();
+  async function tap(a) {
     const argv = a.argvFor ? a.argvFor(api.settings()) : a.argv;
     if (!argv) return { ok: false, message: a.invalid };
     return a.answer(await call(bin(), argv, a.timeoutMs ? { timeoutMs: a.timeoutMs } : undefined));
+  }
+  api.on("action", (e) => {
+    const a = Object.hasOwn(ACTIONS, e.action) ? ACTIONS[e.action] : null;
+    if (!a) return Promise.resolve({ ok: false, message: "That button is not known." });
+    if (!tapping.has(e.action)) tapping.set(e.action, tap(a).finally(() => tapping.delete(e.action)));
+    return tapping.get(e.action);
   });
 
   api.tile({ title: "Garmin simulator", actions: Object.keys(ACTIONS), read, history });
