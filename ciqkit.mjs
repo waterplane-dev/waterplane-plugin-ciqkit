@@ -259,10 +259,9 @@ export function quitAnswer(run, { force = false, now = Date.now() } = {}) {
   return { ok: false, message: why ? `Not closed: ciqkit said: ${why}` : "Not closed: ciqkit could not close the simulator." };
 }
 
-/**
- * The words for a hold button (`ciqkit hold …`, `ciqkit resume`): `done` on exit 0. A timeout may
- * still have applied the hold, so it says to look. Any other failure quotes ciqkit's last line.
- */
+/** The `--reason` every hold from this plugin carries, so the desktop panel says where it came from. */
+export const PHONE_REASON = "paused from the phone";
+
 /**
  * The `ciqkit hold` argv for the Custom pause setting, or null when it is not one ciqkit takes: a length
  * (`20m`, `1h30m`, `90s`, or a bare number of minutes, as the desktop panel reads it) or a desktop clock
@@ -275,12 +274,32 @@ export function customPauseArgv(value) {
   else if (/^\d+$/.test(v) && Number(v) > 0) when = [`${Number(v)}m`];
   else if (/^(\d+h)?(\d+m)?(\d+s)?$/.test(v) && v !== "") when = [v];
   else return null;
-  return ["hold", ...when, "--reason", "paused from the phone"];
+  return ["hold", ...when, "--reason", PHONE_REASON];
 }
 
 /** The answer when Custom pause holds nothing ciqkit takes. */
 export const CUSTOM_PAUSE_BAD = "Set Settings › Custom pause to a length like 20m or 1h30m, or a time like 14:30.";
 
+/**
+ * The Watch model setting as a `--device` value: "" for ciqkit's default, null when it is not a device id
+ * (letters, digits, `_`, `.`, `-`, not starting with `-`). Checked here so a value can never be read as a flag.
+ */
+export function deviceSetting(value) {
+  const v = String(value ?? "").trim();
+  if (!v) return "";
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(v) ? v : null;
+}
+
+/** The note when Watch model holds something that is not a device id. */
+export const DEVICE_BAD = "Set Settings › Watch model to a device id like venu3, or leave it empty.";
+
+/** The largest picture file the plugin reads (a watch PNG is well under 1 MiB). */
+export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The words for a hold button (`ciqkit hold …`, `ciqkit resume`): `done` on exit 0. A timeout may
+ * still have applied the hold, so it says to look. Any other failure quotes ciqkit's last line.
+ */
 export function holdAnswer(run, done) {
   const failed = runFailure(run, { timeout: "ciqkit did not answer in time; refresh the tile to see whether it took." });
   if (failed?.message) return { ok: false, message: failed.message };

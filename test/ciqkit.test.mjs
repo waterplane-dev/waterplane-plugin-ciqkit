@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readdirSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,8 +9,8 @@ import { join } from "node:path";
 const TMP_ROOT = mkdtempSync(join(tmpdir(), "ciq-"));
 after(() => rmSync(TMP_ROOT, { recursive: true, force: true }));
 const tmpDir = () => mkdtempSync(join(TMP_ROOT, "d-"));
-import { historyFrames, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD } from "../ciqkit.mjs";
-import { activate, ACTIONS, WATCH_RETRY_MS, historyArgv } from "../host.mjs";
+import { historyFrames, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES } from "../ciqkit.mjs";
+import { activate, ACTIONS, WATCH_RETRY_MS, historyArgv, readPicture } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
 
@@ -405,13 +405,13 @@ test("fix: a button tells the status line whether ciqkit was found, as the tile'
 });
 
 test("fix: a usage error that is not about --watch (both peeks refused) does not stop asking for the whole watch", async () => {
-  const settings = { ciqkit: "/new/ciqkit", device: "-venu3" };
+  const settings = { ciqkit: "/new/ciqkit", device: "nosuchwatch" };
   const { api, reg, dir } = fakeApi(settings);
   const peeks = [];
   activate(api, { run: async (bin, args) => {
     if (args[1] !== "peek") return { code: 0, stdout: JSON.stringify({ ok: true, running: false, jobs: [] }) };
     peeks.push(args.includes("--watch"));
-    if (args.includes("-venu3")) return { code: 2, stdout: "", stderr: "ciqkit sim peek: error: argument --device: expected one argument" };
+    if (args.includes("nosuchwatch")) return { code: 2, stdout: "", stderr: "ciqkit sim peek: error: argument --device: invalid choice: 'nosuchwatch'" };
     writeFileSync(join(dir, "frame.png"), Buffer.from([1]));
     return { code: 0, stdout: JSON.stringify({ ok: true }) };
   } });
@@ -677,3 +677,36 @@ test("activate() sweeps hist-* leftovers from a crashed call, and nothing else",
   assert.deepEqual(histDirs(dir), []);
   assert.ok(existsSync(join(dir, "frame.png")));
 });
+
+test("security: a Watch model that is not a device id never reaches ciqkit, so it cannot be read as a flag", async () => {
+  assert.equal(deviceSetting(" venu3 "), "venu3");
+  assert.equal(deviceSetting(""), "");
+  assert.equal(deviceSetting(undefined), "");
+  for (const bad of ["-x", "--out=/tmp/x", "venu 3", "a/b", "x".repeat(65)]) assert.equal(deviceSetting(bad), null, bad);
+  const { api, reg } = fakeApi({ device: "--out=/etc/x" });
+  const seen = [];
+  activate(api, { run: async (b, args) => { seen.push(args); return { code: 0, stdout: "{}" }; } });
+  assert.deepEqual(await reg.tile.read(), { lines: [], frame: null, note: DEVICE_BAD });
+  assert.deepEqual(await reg.tile.history(0), []);
+  assert.deepEqual(seen, []);
+});
+
+test("security: history() sends only files inside its own folder: not a path elsewhere, not a symlink out, not an oversized file", async () => {
+  const outside = join(tmpDir(), "secret.txt");
+  writeFileSync(outside, "secret");
+  const { api, reg, dir } = fakeApi();
+  activate(api, { run: async (b, args) => {
+    const out = outDirOf(args);
+    const files = histOut(out, [{ captured_at: 1700000001 }]);
+    symlinkSync(outside, join(out, "link.png"));
+    writeFileSync(join(out, "big.png"), Buffer.alloc(MAX_FRAME_BYTES + 1));
+    files.push({ file: outside, captured_at: 1700000002 }, { file: join(out, "link.png"), captured_at: 1700000003 },
+      { file: join(out, "..", "..", "secret.txt"), captured_at: 1700000004 }, { file: join(out, "big.png"), captured_at: 1700000005 });
+    return { code: 0, stdout: JSON.stringify({ ok: true, frames: files }) };
+  } });
+  assert.deepEqual((await reg.tile.history(0)).map((f) => f.capturedAt), [1700000001000]);
+  assert.deepEqual(histDirs(dir), []);
+  assert.equal(await readPicture(outside, dir), null, "a file outside the folder is refused");
+  assert.equal((await readPicture(outside)).length, 6, "without a folder (frame.png) any regular file reads");
+});
+

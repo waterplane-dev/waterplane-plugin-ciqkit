@@ -20,9 +20,9 @@
  *
  * @typedef {import("../usmc/packages/shared/dist/plugin.js").HostPluginApi} HostPluginApi
  */
-import { readFile, mkdtemp, rm, readdir } from "node:fs/promises";
-import { join } from "node:path";
-import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, historyFrames, HISTORY_MAX, jobUsers, parallelBrief, quitAnswer, holdAnswer, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, QUIT_TIMEOUT_MS } from "./ciqkit.mjs";
+import { readFile, mkdtemp, rm, readdir, realpath, stat } from "node:fs/promises";
+import { join, sep } from "node:path";
+import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, historyFrames, HISTORY_MAX, jobUsers, parallelBrief, quitAnswer, holdAnswer, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, QUIT_TIMEOUT_MS, PHONE_REASON, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES } from "./ciqkit.mjs";
 
 /**
  * Every button, in one place: the ciqkit argv it runs, its timeout, and how its answer reads. The
@@ -31,10 +31,10 @@ import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, historyFrames,
  * [--force]` (ciqkit 945c27f), which never starts a broker or the simulator.
  */
 export const ACTIONS = {
-  pause5: { argv: ["hold", "5m", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused for 5 minutes.") },
-  pause15: { argv: ["hold", "15m", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused for 15 minutes.") },
-  pause60: { argv: ["hold", "1h", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused for an hour.") },
-  pauseIndef: { argv: ["hold", "--indefinite", "--reason", "paused from the phone"], answer: (r) => holdAnswer(r, "Paused until you resume.") },
+  pause5: { argv: ["hold", "5m", "--reason", PHONE_REASON], answer: (r) => holdAnswer(r, "Paused for 5 minutes.") },
+  pause15: { argv: ["hold", "15m", "--reason", PHONE_REASON], answer: (r) => holdAnswer(r, "Paused for 15 minutes.") },
+  pause60: { argv: ["hold", "1h", "--reason", PHONE_REASON], answer: (r) => holdAnswer(r, "Paused for an hour.") },
+  pauseIndef: { argv: ["hold", "--indefinite", "--reason", PHONE_REASON], answer: (r) => holdAnswer(r, "Paused until you resume.") },
   // The one button whose argv comes from a setting: the plugin API has no text input on a tap.
   pauseCustom: { argvFor: (settings) => customPauseArgv(settings.customPause), invalid: CUSTOM_PAUSE_BAD,
     answer: (r) => holdAnswer(r, "Paused for the custom time.") },
@@ -59,6 +59,22 @@ export const HISTORY_TIMEOUT_MS = 8000;
 
 /** The `ciqkit sim status` argv, the queue read beside each peek. */
 export const STATUS_ARGV = ["sim", "status", "--json"];
+
+/**
+ * A picture file's bytes, or null: only a regular file of at most MAX_FRAME_BYTES, and with `inside`,
+ * only one whose real path (symlinks resolved) lies in that folder. The bytes go to the phone, so a
+ * file name in ciqkit's answer can never make the plugin send some other file of the desktop.
+ */
+export async function readPicture(file, inside) {
+  try {
+    const real = await realpath(file);
+    if (inside && !real.startsWith((await realpath(inside)) + sep)) return null;
+    const st = await stat(real);
+    if (!st.isFile() || st.size === 0 || st.size > MAX_FRAME_BYTES) return null;
+    const bytes = new Uint8Array(await readFile(real));
+    return bytes.length ? bytes : null;
+  } catch { return null; }
+}
 
 /** The `ciqkit sim peek` argv: the one place it is built, so the flag test reads what the plugin sends. */
 export function peekArgv(frameFile, device, { watch = false } = {}) {
@@ -86,8 +102,7 @@ export function activate(api, opts = {}) {
   // keeps the path). Remembered only when the plain peek is NOT refused too: then --watch was the
   // difference, and not some other argument (a device like "-x").
   let refusedWatch = null;
-  async function peekRun() {
-    const device = String(api.settings().device ?? "").trim();
+  async function peekRun(device) {
     const b = bin();
     if (refusedWatch?.bin !== b || now() - refusedWatch.at >= WATCH_RETRY_MS) {
       const r = await call(b, peekArgv(frameFile, device, { watch: true }));
@@ -106,8 +121,8 @@ export function activate(api, opts = {}) {
   const remembered = (m, b) => m?.bin === b && now() - m.at < WATCH_RETRY_MS;
   async function history(since) {
     const b = bin();
-    if (remembered(noHistory, b)) return [];
-    const device = String(api.settings().device ?? "").trim();
+    const device = deviceSetting(api.settings().device);
+    if (device === null || remembered(noHistory, b)) return [];
     let dir;
     try {
       dir = await mkdtemp(join(api.dataDir, "hist-"));
@@ -122,10 +137,9 @@ export function activate(api, opts = {}) {
       if (r.code !== 0) return [];
       const frames = [];
       for (const f of historyFrames(parseJsonLine(r.stdout))) {
-        try {
-          const bytes = new Uint8Array(await readFile(f.file));
-          if (bytes.length) frames.push({ mime: "image/png", bytes, capturedAt: f.capturedAt, ...(f.label ? { label: f.label } : {}) });
-        } catch { /* a file ciqkit named but is gone: skip it */ }
+        // Only files in this call's folder; one that is gone, too big or elsewhere is skipped.
+        const bytes = await readPicture(f.file, dir);
+        if (bytes) frames.push({ mime: "image/png", bytes, capturedAt: f.capturedAt, ...(f.label ? { label: f.label } : {}) });
       }
       return frames;
     } catch {
@@ -140,17 +154,17 @@ export function activate(api, opts = {}) {
     .map((n) => rm(join(api.dataDir, n), { recursive: true, force: true })))).catch(() => {});
 
   async function read() {
-    const [pr, sr] = await Promise.all([peekRun(), call(bin(), STATUS_ARGV)]);
+    const device = deviceSetting(api.settings().device);
+    if (device === null) return { lines: [], frame: null, note: DEVICE_BAD };
+    const [pr, sr] = await Promise.all([peekRun(device), call(bin(), STATUS_ARGV)]);
     const missing = [pr, sr].map((r) => runFailure(r)).find((f) => f && !f.found);
     if (missing) return { lines: [], frame: null, note: missing.message };
     const peek = parseJsonLine(pr.stdout);
     const status = sr.code === 0 ? parseJsonLine(sr.stdout) : null;
     let frame = null;
     if (pr.code === 0 && peek?.ok !== false) {
-      try {
-        const bytes = new Uint8Array(await readFile(frameFile));
-        if (bytes.length) frame = { mime: "image/png", bytes, ...(capturedMs(peek?.captured_at) ? { capturedAt: capturedMs(peek.captured_at) } : {}) };
-      } catch { /* falls through to the note */ }
+      const bytes = await readPicture(frameFile);
+      if (bytes) frame = { mime: "image/png", bytes, ...(capturedMs(peek?.captured_at) ? { capturedAt: capturedMs(peek.captured_at) } : {}) };
     }
     const lines = tileLines({ peek, status, queueNote: queueTrouble(sr), framed: !!frame });
     const users = jobUsers({ peek, status });
