@@ -9,7 +9,7 @@ import { join } from "node:path";
 const TMP_ROOT = mkdtempSync(join(tmpdir(), "ciq-"));
 after(() => rmSync(TMP_ROOT, { recursive: true, force: true }));
 const tmpDir = () => mkdtempSync(join(TMP_ROOT, "d-"));
-import { historyFrames, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES } from "../ciqkit.mjs";
+import { historyFrames, peekAbout, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES } from "../ciqkit.mjs";
 import { activate, ACTIONS, WATCH_RETRY_MS, historyArgv, readPicture } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
@@ -586,6 +586,16 @@ test("historyFrames: oldest first, label else job id, bad frames dropped, at mos
   assert.deepEqual(historyFrames(null), []);
   assert.deepEqual(historyFrames({ ok: false, frames: many }), []);
   assert.equal(historyFrames({ frames: [{ file: "/x", captured_at: 1700000000, label: "x".repeat(200) }] })[0].label.length, 80);
+});
+
+test("about: the app ciqkit loaded and the watch model, with a history frame and a live picture; only what ciqkit named", () => {
+  const f = { file: "/a/0.png", captured_at: 1700000001, job: "j1", label: "shots", app: "my-app", device_name: "fenix 8" };
+  assert.deepEqual(historyFrames({ frames: [f] })[0].about, { app: "my-app", device: "fenix 8" });
+  assert.equal("about" in historyFrames({ frames: [{ ...f, app: "", device_name: null }] })[0], false, "an older broker");
+  const loading = { loaded: ["/w/apps/old-app::old-app", "fenix8"], jobs: [{ state: "running", app: "new-app" }] };
+  assert.deepEqual(peekAbout({ peek: { device_name: "fenix 8" }, status: loading }), { app: "old-app", device: "fenix 8" });
+  assert.deepEqual(peekAbout({ peek: { device_name: "fenix 8" }, status: { loaded: null } }), { device: "fenix 8" });
+  assert.equal(peekAbout({ peek: {}, status: null }), undefined);
 });
 
 test("history(): asks for frames since the given ms, as seconds, in its own folder; maps and orders them; removes the folder", async () => {

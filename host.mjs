@@ -22,7 +22,7 @@
  */
 import { readFile, mkdtemp, rm, readdir, realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { makeRun, parseJsonLine, peekNote, tileLines, capturedMs, historyFrames, HISTORY_MAX, jobUsers, parallelBrief, quitAnswer, holdAnswer, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, QUIT_TIMEOUT_MS, PHONE_REASON, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES } from "./ciqkit.mjs";
+import { makeRun, parseJsonLine, peekAbout, peekNote, tileLines, capturedMs, historyFrames, HISTORY_MAX, jobUsers, parallelBrief, quitAnswer, holdAnswer, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, QUIT_TIMEOUT_MS, PHONE_REASON, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES } from "./ciqkit.mjs";
 
 /**
  * Every button, in one place: the ciqkit argv it runs, its timeout, and how its answer reads. The
@@ -139,7 +139,7 @@ export function activate(api, opts = {}) {
       for (const f of historyFrames(parseJsonLine(r.stdout))) {
         // Only files in this call's folder; one that is gone, too big or elsewhere is skipped.
         const bytes = await readPicture(f.file, dir);
-        if (bytes) frames.push({ mime: "image/png", bytes, capturedAt: f.capturedAt, ...(f.label ? { label: f.label } : {}) });
+        if (bytes) frames.push({ mime: "image/png", bytes, capturedAt: f.capturedAt, ...(f.label ? { label: f.label } : {}), ...(f.about ? { about: f.about } : {}) });
       }
       return frames;
     } catch {
@@ -179,7 +179,8 @@ export function activate(api, opts = {}) {
     const par = parallelBrief(status);
     if (par) api.setStatus({ tone: "ok", text: `Working: ciqkit found. ${par}` });
     const extra = users.length ? { users } : {};
-    if (frame) return { lines, frame, ...extra };
+    const about = peekAbout({ peek, status });
+    if (frame) return { lines, frame, ...extra, ...(about ? { about } : {}) };
     return { lines, frame: null, note: peekNote(peek, pr), ...extra };
   }
 

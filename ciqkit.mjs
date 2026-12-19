@@ -80,8 +80,25 @@ export function parseJsonLine(text) {
 /** Most frames one `history()` answer may hold (the core asks again from the newest when it got a full 30). */
 export const HISTORY_MAX = 30;
 
+/** What a picture shows (plugin API 2.21 `about`): the app and the watch model, each only when ciqkit named it; undefined = neither. */
+function aboutOf(app, device) {
+  const word = (v) => (typeof v === "string" ? v.trim() : "");
+  const a = word(app), d = word(device);
+  return a || d ? { ...(a ? { app: a } : {}), ...(d ? { device: d } : {}) } : undefined;
+}
+
 /**
- * `sim peek-history`'s one JSON line as `[{file, capturedAt (ms), label}]`, oldest first, at most
+ * The live picture's `about`. The app is the one ciqkit verified as loaded (status's `loaded`: `<project>::<app>`,
+ * device id), never the running job's: while a job is still loading, the app before it is on screen. With no broker
+ * running ciqkit cannot say, so there is none.
+ */
+export function peekAbout({ peek, status }) {
+  const key = Array.isArray(status?.loaded) && typeof status.loaded[0] === "string" ? status.loaded[0] : "";
+  return aboutOf(key.split("::").pop().split(/[\\/]/).filter(Boolean).pop(), peek?.device_name);
+}
+
+/**
+ * `sim peek-history`'s one JSON line as `[{file, capturedAt (ms), label, about}]`, oldest first, at most
  * HISTORY_MAX: a frame needs a file name and a captured_at; the label is ciqkit's, else the job id, ≤ 80 chars.
  */
 export function historyFrames(json) {
@@ -91,7 +108,8 @@ export function historyFrames(json) {
     const at = capturedMs(f?.captured_at);
     if (!f || typeof f.file !== "string" || !f.file || !at) continue;
     const label = String(f.label || f.job || "").trim().slice(0, 80);
-    out.push({ file: f.file, capturedAt: at, ...(label ? { label } : {}) });
+    const about = aboutOf(f.app, f.device_name);
+    out.push({ file: f.file, capturedAt: at, ...(label ? { label } : {}), ...(about ? { about } : {}) });
   }
   return out.sort((a, b) => a.capturedAt - b.capturedAt).slice(-HISTORY_MAX);
 }
