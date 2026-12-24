@@ -125,6 +125,7 @@ export function activate(api, opts = {}) {
     if (device === null || remembered(noHistory, b)) return [];
     let dir;
     try {
+      await swept;
       dir = await mkdtemp(join(api.dataDir, "hist-"));
       let crop = remembered(cropRefused, b) ? "display" : "watch";
       let r = await call(b, historyArgv(since, dir, device, crop), { timeoutMs: HISTORY_TIMEOUT_MS });
@@ -149,8 +150,9 @@ export function activate(api, opts = {}) {
     }
   }
 
-  // A crashed call's leftovers (a killed host mid-history()): nothing else writes `hist-*` here.
-  readdir(api.dataDir).then((names) => Promise.all(names.filter((n) => n.startsWith("hist-"))
+  // A crashed call's leftovers (a killed host mid-history()): nothing else writes `hist-*` here. history()
+  // waits for it: a live folder swept away reads as exit 2, "no peek-history", for WATCH_RETRY_MS.
+  const swept = readdir(api.dataDir).then((names) => Promise.all(names.filter((n) => n.startsWith("hist-"))
     .map((n) => rm(join(api.dataDir, n), { recursive: true, force: true })))).catch(() => {});
 
   // Reads that overlap share one run: they would otherwise both write frame.png, and one could read

@@ -795,3 +795,16 @@ test("security: text ciqkit passes on is one bounded line wherever it is shown o
   const line = tileLines({ peek: null, status: { ok: true, jobs: [{ state: "running", label: long, app: long, running_s: 60, progress: { done: 3, total: 7 } }] } })[0].text;
   assert.ok(line.length <= 160 && line.endsWith("1 min · 3/7"), "a long label does not push the time and progress off the core's 160 characters");
 });
+
+test("fix: a history() asked right after activate() keeps its folder: the sweep is done first", async () => {
+  const { api, reg, dir } = fakeApi();
+  for (let i = 0; i < 20; i++) mkdirSync(join(dir, `hist-old${i}`));
+  let left;
+  activate(api, { run: async (b, args) => {
+    left = histDirs(dir);
+    await new Promise((r) => setTimeout(r, 30));
+    return { code: 0, stdout: JSON.stringify({ ok: true, frames: histOut(outDirOf(args), [{ captured_at: 1700000001 }]) }) };
+  } });
+  assert.equal((await reg.tile.history(0)).length, 1);
+  assert.equal(left.length, 1, "only this call's folder is left when ciqkit runs");
+});
