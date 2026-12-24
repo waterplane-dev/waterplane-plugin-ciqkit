@@ -1,7 +1,7 @@
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { readFileSync, readdirSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync, appendFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,9 +18,11 @@ test("each declared reading runs from the repo root and prints one number", () =
 
 // The failureRules reading must count a second rule however it is written, and must not count
 // comments or the one shared rule. Each case runs the script in a scratch copy of the repo's root files.
+const TMP_ROOT = mkdtempSync(join(tmpdir(), "health-"));
+after(() => rmSync(TMP_ROOT, { recursive: true, force: true }));
 const SCRIPT = join(REPO, "tools/health/failure-rules.mjs");
 function reading(extra, { args = [], append = "" } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "health-"));
+  const dir = mkdtempSync(join(TMP_ROOT, "d-"));
   mkdirSync(join(dir, "tools/health"), { recursive: true });
   copyFileSync(SCRIPT, join(dir, "tools/health/failure-rules.mjs"));
   for (const f of readdirSync(REPO).filter((n) => n.endsWith(".mjs"))) copyFileSync(join(REPO, f), join(dir, f));
