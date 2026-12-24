@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readdirSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +9,7 @@ import { join } from "node:path";
 const TMP_ROOT = mkdtempSync(join(tmpdir(), "ciq-"));
 after(() => rmSync(TMP_ROOT, { recursive: true, force: true }));
 const tmpDir = () => mkdtempSync(join(TMP_ROOT, "d-"));
-import { historyFrames, peekAbout, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES } from "../ciqkit.mjs";
+import { historyFrames, peekAbout, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, holdAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES, KILL_GRACE_MS, TIMEOUT_MS, runnablePlace } from "../ciqkit.mjs";
 import { activate, ACTIONS, WATCH_RETRY_MS, historyArgv, readPicture } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
@@ -747,4 +747,36 @@ test("a second tap of a button still running gets the first tap's answer, not a 
   await reg.action({ action: "forceClose" });
   assert.equal(runs, 2);
   assert.deepEqual(await reg.action({ action: "nope" }), { ok: false, message: "That button is not known." });
+});
+
+test("fix: a ciqkit that ignores the timeout's SIGTERM is killed, so the run always resolves", { skip: process.platform === "win32" }, async () => {
+  const pidFile = join(tmpDir(), "pid");
+  const t = Date.now();
+  const r = await makeRun({ timeoutMs: 700 })("/bin/sh", ["-c", `trap '' TERM; echo $$ > '${pidFile}'; n=0; while [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done`]);
+  assert.equal(r.code, "TIMEOUT");
+  assert.ok(Date.now() - t < 6000, "long before the program's own end (10 s)");
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  const gone = () => { try { process.kill(pid, 0); return false; } catch { return true; } };
+  for (let i = 0; i < 100 && !gone(); i++) await new Promise((res) => setTimeout(res, 20));
+  assert.ok(gone(), "the program is gone too");
+  assert.ok(TIMEOUT_MS + KILL_GRACE_MS < 10_000, "inside the core's 10 s for a read");
+  assert.ok(QUIT_TIMEOUT_MS + KILL_GRACE_MS < 90_000, "inside the core's 90 s for an action");
+});
+
+test("fix: a ciqkit that crashed (ended by a signal) is not said to have timed out", { skip: process.platform === "win32" }, async () => {
+  const r = await makeRun()("/bin/sh", ["-c", "echo 'broker lost' >&2; kill -SEGV $$"]);
+  assert.equal(r.code, "ERROR");
+  assert.equal(holdAnswer(r, "x").message, "ciqkit said: broker lost");
+});
+
+test("security: only a bare name or a full local path is run as ciqkit, never a relative path or a network share", async () => {
+  for (const ok of ["ciqkit", "/x/ciqkit"]) assert.ok(runnablePlace(ok, "darwin"), ok);
+  for (const bad of ["./ciqkit", "bin/ciqkit", "../ciqkit", "~/ciqkit"]) assert.ok(!runnablePlace(bad, "linux"), bad);
+  for (const ok of ["ciqkit", "ciqkit.exe", "C:\\x\\ciqkit.exe", "c:/x/ciqkit.exe"]) assert.ok(runnablePlace(ok, "win32"), ok);
+  for (const bad of ["\\\\host\\share\\ciqkit.exe", "//host/share/ciqkit.exe", "bin\\ciqkit.exe", "\\ciqkit.exe", "C:ciqkit.exe"]) assert.ok(!runnablePlace(bad, "win32"), bad);
+  const { api, reg, s } = fakeApi({ ciqkit: "bin/ciqkit" });
+  activate(api);
+  assert.equal((await reg.tile.read()).note, NOT_RUNNABLE);
+  assert.deepEqual(s, { tone: "bad", text: NOT_RUNNABLE });
+  assert.deepEqual(await reg.action({ action: "resume" }), { ok: false, message: NOT_RUNNABLE });
 });

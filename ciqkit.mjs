@@ -14,28 +14,51 @@ export const TIMEOUT_MS = 8000;
 export const QUIT_TIMEOUT_MS = 80_000;
 export const MAX_STDOUT = 256 * 1024;
 export const NOT_FOUND = "ciqkit not found — set its full path in this plugin's settings.";
-/** The path names something that is not a program (a folder, a file without the x bit, a path under a file, a script with no shebang): EACCES, ENOTDIR, ENOEXEC. */
+/** The path names something that is not a program (a folder, a file without the x bit, a path under a file, a script with no shebang): EACCES, ENOTDIR, ENOEXEC; or it is no place to run one from (`runnablePlace`). */
 export const NOT_RUNNABLE = "ciqkit cannot be run from that path — set the full path of the ciqkit program in this plugin's settings.";
+
+/** How long after the timeout's SIGTERM a program that is still there is killed outright: read and close stay inside the core's 10 s and 90 s. */
+export const KILL_GRACE_MS = 1000;
+
+/**
+ * Whether a program setting says where the program is: a bare name (looked up on PATH) or a full path on
+ * this machine. Not a relative path, which would run whatever lies there in the folder waterplane
+ * happened to start in, and on Windows not a network share.
+ */
+export function runnablePlace(bin, platform = process.platform) {
+  if (platform === "win32") return /^[A-Za-z]:[\\/]/.test(bin) || !/[\\/:]/.test(bin);
+  return bin.startsWith("/") || !bin.includes("/");
+}
 
 /**
  * Runs a program with no shell. Resolves {code, stdout, stderr}; code is the exit status, or
  * "ENOENT" / "EACCES" / "TIMEOUT" / "ERROR" when it never ran to an exit ("EACCES" also stands for
- * ENOTDIR and ENOEXEC: not a program). It never rejects: execFile throws synchronously for some bad
- * paths, and that is one more run that never reached an exit.
+ * ENOTDIR and ENOEXEC: not a program, and for a path `runnablePlace` refuses, which is never run).
+ * "TIMEOUT" is only our own timeout; a program ended by any other signal (it crashed) is "ERROR".
+ * It never rejects: execFile throws synchronously for some bad paths, and that is one more run that
+ * never reached an exit. And it always resolves: a program that ignores the timeout's SIGTERM is killed
+ * KILL_GRACE_MS later, since reads and taps that overlap wait for the one run.
  * A call may pass its own `{ timeoutMs }`.
  */
-export function makeRun({ timeoutMs = TIMEOUT_MS } = {}) {
+export function makeRun({ timeoutMs = TIMEOUT_MS, platform = process.platform } = {}) {
   return (bin, args, { timeoutMs: callMs = timeoutMs } = {}) => new Promise((resolve) => {
     // a path that is there but is not a program (EACCES, ENOTDIR, ENOEXEC) all run as "EACCES"
     const codeOf = (err) => err.code === "ENOENT" ? "ENOENT"
       : ["EACCES", "ENOTDIR", "ENOEXEC"].includes(err.code) ? "EACCES"
-      : err.killed || err.signal ? "TIMEOUT"
+      : err.killed ? "TIMEOUT"
       : typeof err.code === "number" ? err.code : "ERROR";
+    if (typeof bin === "string" && !runnablePlace(bin, platform)) return resolve({ code: "EACCES", stdout: "", stderr: "" });
+    let deaf;
     try {
-      execFile(bin, args, { timeout: callMs, maxBuffer: MAX_STDOUT, windowsHide: true }, (err, stdout, stderr) => {
+      const child = execFile(bin, args, { timeout: callMs, maxBuffer: MAX_STDOUT, windowsHide: true }, (err, stdout, stderr) => {
+        clearTimeout(deaf);
         if (!err) return resolve({ code: 0, stdout: String(stdout), stderr: String(stderr) });
         resolve({ code: codeOf(err), stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
       });
+      deaf = setTimeout(() => {
+        child.kill("SIGKILL");
+        resolve({ code: "TIMEOUT", stdout: "", stderr: "" });
+      }, callMs + KILL_GRACE_MS);
     } catch (err) {
       resolve({ code: codeOf(err), stdout: "", stderr: "" });
     }
