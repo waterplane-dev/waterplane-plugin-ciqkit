@@ -88,11 +88,20 @@ export function activate(api, opts = {}) {
   const bin = () => String(api.settings().ciqkit ?? "").trim() || "ciqkit";
   const frameFile = join(api.dataDir, "frame.png");
 
-  // The status line's one owner: every run, a read's or a tap's, says whether ciqkit was there to run.
+  // The status line's one owner: every run, a read's or a tap's, says whether ciqkit was there to run,
+  // with the parallel work the last read saw (`parallel`), so the line does not flip on every run.
+  let parallel = "";
+  const sayFound = () => api.setStatus({ tone: "ok", text: `Working: ciqkit found.${parallel && ` ${parallel}`}` });
+  function sayParallel(brief) {
+    if (brief === parallel) return;
+    parallel = brief;
+    sayFound();
+  }
   async function call(b, argv, runOpts) {
     const r = await (runOpts ? run(b, argv, runOpts) : run(b, argv));
     const failed = runFailure(r);
-    api.setStatus(failed && !failed.found ? { tone: "bad", text: failed.message } : { tone: "ok", text: "Working: ciqkit found." });
+    if (failed && !failed.found) { parallel = ""; api.setStatus({ tone: "bad", text: failed.message }); }
+    else sayFound();
     return r;
   }
 
@@ -178,8 +187,7 @@ export function activate(api, opts = {}) {
     }
     const lines = tileLines({ peek, status, queueNote: queueTrouble(sr), framed: !!frame });
     const users = jobUsers({ peek, status });
-    const par = parallelBrief(status);
-    if (par) api.setStatus({ tone: "ok", text: `Working: ciqkit found. ${par}` });
+    sayParallel(parallelBrief(status));
     const extra = users.length ? { users } : {};
     const about = peekAbout({ peek, status });
     if (frame) return { lines, frame, ...extra, ...(about ? { about } : {}) };

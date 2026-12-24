@@ -808,3 +808,22 @@ test("fix: a history() asked right after activate() keeps its folder: the sweep 
   assert.equal((await reg.tile.history(0)).length, 1);
   assert.equal(left.length, 1, "only this call's folder is left when ciqkit runs");
 });
+
+test("fix: the status line does not flip between found and the parallel work on every read", async () => {
+  const { api, reg, dir } = fakeApi();
+  const said = [];
+  api.setStatus = (x) => { if (said.at(-1) !== x.text) said.push(x.text); };
+  let status = LANE_STATUS;
+  activate(api, { run: async (b, args) => {
+    if (args[1] === "peek") { writeFileSync(join(dir, "frame.png"), Buffer.from([1])); return { code: 0, stdout: JSON.stringify({ ok: true }) }; }
+    return { code: 0, stdout: JSON.stringify(status) };
+  } });
+  await reg.tile.read();
+  said.length = 0;
+  await reg.tile.read();
+  await reg.tile.read();
+  assert.deepEqual(said, ["Working: ciqkit found. Parallel: 2 builds (1 waiting) · tests @wp-peer 40 s"]);
+  status = { ok: true, running: false, jobs: [] };
+  await reg.tile.read();
+  assert.equal(said.at(-1), "Working: ciqkit found.", "gone once nothing runs in parallel");
+});
