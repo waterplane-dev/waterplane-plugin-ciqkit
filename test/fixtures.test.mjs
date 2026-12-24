@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { holdAnswer, holdLine, parseJsonLine, tileLines, jobUsers } from "../ciqkit.mjs";
-import { ACTIONS, peekArgv, STATUS_ARGV } from "../host.mjs";
+import { ACTIONS, historyArgv, peekArgv, STATUS_ARGV } from "../host.mjs";
 import { REPO } from "./contract.mjs";
 
 const { runs, flags } = JSON.parse(readFileSync(join(REPO, "test/fixtures/ciqkit.json"), "utf8"));
@@ -14,6 +14,7 @@ const holdOf = (run) => parseJsonLine(run.stdout).hold;
 test("every flag the plugin passes is one the recorded ciqkit accepts", () => {
   const used = [
     ["sim peek", peekArgv("f.png", "dev", { watch: true })],
+    ["sim peek-history", historyArgv(0, "/d", "dev")],
     ["sim status", STATUS_ARGV],
     ...Object.values(ACTIONS).map(({ argv, argvFor }) => argv ?? argvFor({ customPause: "14:30" }))
       .map((argv) => [argv[0] === "sim" ? argv.slice(0, 2).join(" ") : argv[0], argv]),

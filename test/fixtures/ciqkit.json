@@ -84,6 +84,14 @@
       "--out",
       "--watch"
     ],
+    "sim peek-history": [
+      "--crop",
+      "--device",
+      "--help",
+      "--max",
+      "--out-dir",
+      "--since"
+    ],
     "sim status": [
       "--help",
       "--json"

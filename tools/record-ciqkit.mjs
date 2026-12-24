@@ -51,7 +51,7 @@ try {
 }
 
 const flagsOf = (argv) => [...new Set(spawnSync(bin, [...argv, "--help"], { env, encoding: "utf8" }).stdout.match(/--[a-z][\w-]*/g) ?? [])].sort();
-const flags = Object.fromEntries([["sim", "peek"], ["sim", "status"], ["sim", "quit"], ["hold"], ["resume"]].map((a) => [a.join(" "), flagsOf(a)]));
+const flags = Object.fromEntries([["sim", "peek"], ["sim", "peek-history"], ["sim", "status"], ["sim", "quit"], ["hold"], ["resume"]].map((a) => [a.join(" "), flagsOf(a)]));
 const version = (() => { try { return execFileSync(bin, ["--version"], { env, encoding: "utf8" }).trim(); } catch { return null; } })();
 
 writeFileSync(join(import.meta.dirname, "..", "test", "fixtures", "ciqkit.json"), JSON.stringify({ recordedWith: version, runs, flags }, null, 2) + "\n");
