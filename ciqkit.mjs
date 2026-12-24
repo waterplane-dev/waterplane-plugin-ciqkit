@@ -82,10 +82,22 @@ export function runFailure(run, words = {}) {
   }
 }
 
+/**
+ * Text ciqkit passed on (a job's label, an app, a watch model, an error), made safe to show and to store:
+ * one line, no control or invisible characters, at most `max` characters. Whoever submits a job picks its label.
+ */
+export function plainText(text, max) {
+  const s = String(text ?? "").slice(0, 4096).replace(/[\p{C}\p{Z}]+/gu, " ").trim();
+  return s.length > max ? `${s.slice(0, max - 1)}\u2026` : s;
+}
+export const LABEL_MAX = 60;
+export const APP_MAX = 40;
+export const ABOUT_MAX = 80;
+
 /** ciqkit's own last word on a failure: its JSON `error`, else the last line it printed, cut to `max`. */
 export function ciqkitSaid(run, json, max) {
   const why = String(json?.error ?? "").trim() || String(run?.stderr || run?.stdout || "").trim().split("\n").pop();
-  return why ? why.slice(0, max) : "";
+  return plainText(why, max);
 }
 
 /** The last line of stdout that parses as a JSON object, or null. */
@@ -105,7 +117,7 @@ export const HISTORY_MAX = 30;
 
 /** What a picture shows (plugin API 2.21 `about`): the app and the watch model, each only when ciqkit named it; undefined = neither. */
 function aboutOf(app, device) {
-  const word = (v) => (typeof v === "string" ? v.trim() : "");
+  const word = (v) => (typeof v === "string" ? plainText(v, ABOUT_MAX) : "");
   const a = word(app), d = word(device);
   return a || d ? { ...(a ? { app: a } : {}), ...(d ? { device: d } : {}) } : undefined;
 }
@@ -130,7 +142,7 @@ export function historyFrames(json) {
   for (const f of json.frames) {
     const at = capturedMs(f?.captured_at);
     if (!f || typeof f.file !== "string" || !f.file || !at) continue;
-    const label = String(f.label || f.job || "").trim().slice(0, 80);
+    const label = plainText(f.label || f.job, 80);
     const about = aboutOf(f.app, f.device_name);
     out.push({ file: f.file, capturedAt: at, ...(label ? { label } : {}), ...(about ? { about } : {}) });
   }
@@ -160,10 +172,10 @@ export function peekNote(peek, run, now = Date.now()) {
   const code = peek?.code;
   if (code === "no_simulator") return crashNote(peek, now) ?? "The simulator is not running.";
   if (code === "no_frame") return "The simulator has no picture yet.";
-  const reason = String(peek?.reason ?? peek?.error ?? "").trim();
+  const reason = plainText(peek?.reason ?? peek?.error, 200);
   // ciqkit 1c85337 starts its broker through ciqkit.app, which holds the grant, so this is left for a Mac
   // without that app or with its grant switched off: both are fixed on the desktop, by the person.
-  if (peek?.screen_recording === false || /screen recording/i.test(reason)) return "ciqkit may not look at the screen: on the desktop, run `ciqkit mac-app install` and allow ciqkit.app Screen Recording.";
+  if (peek?.screen_recording === false || /screen recording/i.test(String(peek?.reason ?? peek?.error ?? ""))) return "ciqkit may not look at the screen: on the desktop, run `ciqkit mac-app install` and allow ciqkit.app Screen Recording.";
   return reason ? `No picture: ${reason.replace(/\.$/, "")}.` : "No picture from the simulator.";
 }
 
@@ -182,7 +194,8 @@ function crashNote(peek, now) {
 
 /** "watch-tests (Pulse)": a job's label and app, as the tile and the close answer name it. */
 export function jobName(j) {
-  return [j?.label, j?.app ? `(${j.app})` : ""].filter(Boolean).join(" ") || "a job";
+  const label = plainText(j?.label, LABEL_MAX), app = plainText(j?.app, APP_MAX);
+  return [label, app ? `(${app})` : ""].filter(Boolean).join(" ") || "a job";
 }
 
 /**
@@ -237,8 +250,8 @@ export function parallelParts(status) {
   else if (waiting) parts.push(`${plural(waiting, "build")} waiting`);
   for (const l of lanes) {
     if (l.kind !== "headless" || l.state !== "running") continue;
-    const name = String(l.label ?? "tests").slice(0, 20);
-    const where = l.where && l.where !== "local" ? ` @${String(l.where).slice(0, 20)}` : "";
+    const name = plainText(l.label ?? "tests", 20);
+    const where = l.where && l.where !== "local" ? ` @${plainText(l.where, 20)}` : "";
     const secs = Number(l.running_s);
     parts.push(`${name}${where}${l.running_s != null && Number.isFinite(secs) ? ` ${fmtDuration(secs)}` : ""}`);
   }
@@ -290,7 +303,7 @@ export function quitAnswer(run, { force = false, now = Date.now() } = {}) {
     let who;
     if (rj) who = `the simulator is running ${jobName(rj)}${waiting ? `, and ${more(waiting)} waiting` : ""}`;
     else if (waiting) who = `${more(waiting)} waiting for the simulator`;
-    else if (r?.lease) who = `a script holds the simulator (${String(r.lease.who ?? "another process").slice(0, 80)})`;
+    else if (r?.lease) who = `a script holds the simulator (${plainText(r.lease.who ?? "another process", 80)})`;
     else who = "the simulator is in use";
     if (force) return { ok: false, message: `Not closed: ${who}, and it did not stop at a safe point in time. Try Force close again in a moment.` };
     return { ok: false, message: `Not closed: ${who}. Tap Force close to ${rj || waiting ? "cancel the jobs and close it" : "close it anyway"}.` };
@@ -389,7 +402,7 @@ export function tileLines({ peek, status, queueNote = null, framed = true, now =
   const out = [];
   // The watch the simulator has loaded, as its window title names it (ciqkit's peek `device_name`).
   // Only with a picture: without one the name may be a closed simulator's.
-  const model = typeof peek?.device_name === "string" ? peek.device_name.trim().slice(0, 60) : "";
+  const model = typeof peek?.device_name === "string" ? plainText(peek.device_name, 60) : "";
   if (model && framed) out.push({ text: model });
   const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
   const candidates = runningJobs({ peek, status });

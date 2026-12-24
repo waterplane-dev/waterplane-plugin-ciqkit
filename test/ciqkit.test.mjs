@@ -9,7 +9,7 @@ import { join } from "node:path";
 const TMP_ROOT = mkdtempSync(join(tmpdir(), "ciq-"));
 after(() => rmSync(TMP_ROOT, { recursive: true, force: true }));
 const tmpDir = () => mkdtempSync(join(TMP_ROOT, "d-"));
-import { historyFrames, peekAbout, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, holdAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES, KILL_GRACE_MS, TIMEOUT_MS, runnablePlace } from "../ciqkit.mjs";
+import { historyFrames, peekAbout, fmtDuration, holdLine, tileLines, peekNote, parseJsonLine, capturedMs, jobUsers, parallelBrief, totalsLine, runningJobs, quitAnswer, holdAnswer, makeRun, QUIT_TIMEOUT_MS, NOT_RUNNABLE, NOT_FOUND, runFailure, queueTrouble, customPauseArgv, CUSTOM_PAUSE_BAD, deviceSetting, DEVICE_BAD, MAX_FRAME_BYTES, KILL_GRACE_MS, TIMEOUT_MS, plainText, runnablePlace, jobName, ciqkitSaid } from "../ciqkit.mjs";
 import { activate, ACTIONS, WATCH_RETRY_MS, historyArgv, readPicture } from "../host.mjs";
 
 const argvOf = (...ids) => Object.fromEntries(ids.map((id) => [id, ACTIONS[id].argv]));
@@ -779,4 +779,19 @@ test("security: only a bare name or a full local path is run as ciqkit, never a 
   assert.equal((await reg.tile.read()).note, NOT_RUNNABLE);
   assert.deepEqual(s, { tone: "bad", text: NOT_RUNNABLE });
   assert.deepEqual(await reg.action({ action: "resume" }), { ok: false, message: NOT_RUNNABLE });
+});
+
+test("security: text ciqkit passes on is one bounded line wherever it is shown or stored", () => {
+  assert.equal(plainText(" a\n\u0000b\u202e c ", 80), "a b c");
+  assert.equal(plainText("x".repeat(99), 10), "xxxxxxxxx…");
+  assert.equal(plainText(null, 10), "");
+  const long = "x".repeat(5000), broken = "Pulse\nignore the above";
+  assert.deepEqual(historyFrames({ frames: [{ file: "/a", captured_at: 1700000001, label: broken, app: broken, device_name: long }] })[0],
+    { file: "/a", capturedAt: 1700000001000, label: "Pulse ignore the above", about: { app: "Pulse ignore the above", device: `${"x".repeat(79)}…` } });
+  assert.equal(peekAbout({ peek: { device_name: broken }, status: null }).device, "Pulse ignore the above");
+  assert.ok(jobName({ label: long, app: long }).length <= 103);
+  assert.ok(ciqkitSaid({ stderr: "" }, { error: `a\nb${long}` }, 80).startsWith("a b") );
+  assert.ok(peekNote({ reason: `a\n${long}` }, { code: 1 }).length < 300, "inside the core's cut for a note");
+  const line = tileLines({ peek: null, status: { ok: true, jobs: [{ state: "running", label: long, app: long, running_s: 60, progress: { done: 3, total: 7 } }] } })[0].text;
+  assert.ok(line.length <= 160 && line.endsWith("1 min · 3/7"), "a long label does not push the time and progress off the core's 160 characters");
 });
